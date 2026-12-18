@@ -1,0 +1,81 @@
+/*
+ * numinosum_worker.cpp -- terminal, epoch-bound attractor computation.
+ *
+ * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ */
+
+#include "numinosum_worker.h"
+
+#include <utility>
+
+void NuminosumWorker::configure(quint64 epoch, int presetIdx,
+                                int nIter, int nWarmup,
+                                double p0, double p1, double p2,
+                                double vVisc,
+                                numinosum::ColorMode colorMode)
+{
+    Q_ASSERT(!isRunning());
+    m_epoch = epoch;
+    m_presetIdx = presetIdx;
+    m_nIter = nIter;
+    m_nWarmup = nWarmup;
+    m_p0 = p0;
+    m_p1 = p1;
+    m_p2 = p2;
+    m_vVisc = vVisc;
+    m_colorMode = colorMode;
+}
+
+void NuminosumWorker::run()
+{
+    const auto& catalog = numinosum::presets();
+    if (m_presetIdx < 0
+        || m_presetIdx >= static_cast<int>(catalog.size())) {
+        emit resultReady(m_epoch, {}, {}, 0, true, false);
+        return;
+    }
+
+    const auto cancel = [this]() { return isInterruptionRequested(); };
+    const auto& preset = catalog[m_presetIdx];
+    numinosum::Trajectory trajectory;
+
+    if (preset.isMap) {
+        trajectory = numinosum::iterateCosmo3D(
+            m_nIter, m_nWarmup, preset.x0, preset.y0, preset.z0,
+            m_p0, m_p1, m_p2, m_vVisc, cancel);
+    } else {
+        const int formulaId = m_presetIdx - 1;
+        if (formulaId == 28) {
+            trajectory = numinosum::integrateMackeyGlass(
+                m_nIter, m_nWarmup, preset.dt, preset.x0,
+                m_p0, m_p1, m_p2, cancel);
+        } else {
+            trajectory = numinosum::integrateRK4(
+                formulaId, m_nIter, m_nWarmup, preset.dt,
+                preset.x0, preset.y0, preset.z0,
+                m_p0, m_p1, m_p2, cancel);
+        }
+    }
+
+    if (trajectory.cancelled || isInterruptionRequested()) {
+        emit resultReady(m_epoch, {}, {}, 0,
+                         trajectory.diverged, true);
+        return;
+    }
+    if (trajectory.n < 1) {
+        emit resultReady(m_epoch, {}, {}, 0,
+                         trajectory.diverged, false);
+        return;
+    }
+
+    auto colors = numinosum::computeColors(
+        m_colorMode, trajectory.points, trajectory.vels, trajectory.n);
+    if (isInterruptionRequested()) {
+        emit resultReady(m_epoch, {}, {}, 0,
+                         trajectory.diverged, true);
+        return;
+    }
+    emit resultReady(m_epoch, std::move(trajectory.points),
+                     std::move(colors), trajectory.n,
+                     trajectory.diverged, false);
+}
