@@ -225,7 +225,7 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
         "letter-spacing: 2px; color: %1; background: transparent;"
     ).arg(toHex(Palette::ASPHODEL));
     const QString valueCss = QString(
-        "font-family: 'JetBrains Mono', monospace; font-size: 12px;"
+        "font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 12px;"
         "color: %1; background: transparent;"
     ).arg(toHex(Palette::PRUINA));
 
@@ -361,7 +361,7 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
     m_metaLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_metaLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_metaLabel->setStyleSheet(QString(
-        "font-family: 'JetBrains Mono', monospace; font-size: 11px;"
+        "font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11px;"
         "color: %1; background: transparent;"
     ).arg(toHex(Palette::CINIS)));
     m_metaLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -642,7 +642,7 @@ void ArchitectusStudio::keyPressEvent(QKeyEvent *event) {
     }
     if (k == Qt::Key_X && !(event->modifiers() & Qt::ControlModifier)) { close(); return; }
     if (k == Qt::Key_F || k == Qt::Key_F11) {
-        if (isFullScreen()) showNormal(); else showFullScreen();
+        if (isMaximized()) showNormal(); else showMaximized();
         return;
     }
     if (k == Qt::Key_Space) { toggleAutoRotate(); return; }

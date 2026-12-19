@@ -29,3 +29,7 @@ ctest --test-dir build/onefile --output-on-failure --no-tests=error
 ```
 
 The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. To check the native renderer, open Studio, let a system finish computing, orbit and zoom the point cloud, and export the canvas as a PNG. Open the PNG to verify the visible result.
+
+## Desktop fonts and testing
+
+The executable includes Inter, Cinzel Bold and JetBrains Mono Regular. Their SIL Open Font License notices are in [the font directory](sources/FERRUM/CORE/resources/fonts). The Windows icon is embedded in the executable. Keep `ARMISTICE_QA_HOOKS=OFF` for distribution. Local developers can enable it for automated captures and interaction tests.
