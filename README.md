@@ -9,7 +9,7 @@ Numinosum is a Windows studio for exploring three-dimensional attractors. Pick a
 
 ## Windows preview
 
-Download the unsigned `numinosum.exe` for Windows x64 from the [preview release](https://github.com/OstellaDesign/numinosum/releases/tag/v0.1.0). Open it from a writable folder and press **1** or choose **Initialize Sequence**. Numinosum needs a graphics driver that supports desktop OpenGL 3.3 core. Its portable settings, logs, and default exports live in `data` beside the executable.
+Download the unsigned `numinosum.exe` for Windows x64 from the [preview release](https://github.com/OstellaDesign/numinosum/releases/tag/v0.1.0). Open it from a writable folder and press **1** or choose **Initialize Sequence**. The app draws its 3D point clouds in software. Its portable settings, logs, and default exports live in `data` beside the executable.
 
 [Build from source](build.md) · [Third-party notices](third_party/index.md)
 

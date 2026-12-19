@@ -603,7 +603,7 @@ void ArchitectusStudio::onWorkerFinished(quint64 epoch,
 
 void ArchitectusStudio::screenshot() {
     if (!m_canvas) return;
-    const QImage img = m_canvas->grabFramebuffer();
+    const QImage img = m_canvas->canvasImage();
     const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
     const QString outDir = Armistice::Paths::exportPath(QStringLiteral("CANON/MATERIA/APP/NUMINOSUM"));
     if (outDir.isEmpty()) { QMessageBox::warning(this, "Export unavailable", "No writable export directory is available. Check user-profile permissions."); return; }

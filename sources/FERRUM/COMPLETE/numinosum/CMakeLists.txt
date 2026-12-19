@@ -16,7 +16,7 @@ else()
     armistice_select_qt(FALSE)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 armistice_capture_qt_prefix()
 include(CTest)
 
@@ -43,8 +43,7 @@ if(NUMINOSUM_STATIC)
     target_compile_definitions(numinosum PRIVATE QT_STATICPLUGIN)
     target_link_libraries(numinosum PRIVATE
         armistice_core
-        Qt6::OpenGL Qt6::OpenGLWidgets
-        opengl32 glu32 dwmapi
+        dwmapi
     )
     set_property(TARGET numinosum PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
     set_property(TARGET armistice_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
@@ -71,8 +70,7 @@ if(NUMINOSUM_STATIC)
 else()
     target_link_libraries(numinosum PRIVATE
         armistice_core
-        Qt6::OpenGL Qt6::OpenGLWidgets
-        opengl32 glu32 dwmapi
+        dwmapi
     )
 endif()
 

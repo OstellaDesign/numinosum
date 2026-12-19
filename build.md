@@ -28,4 +28,4 @@ cmake --build build/onefile
 ctest --test-dir build/onefile --output-on-failure --no-tests=error
 ```
 
-The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. Test the native canvas, camera, and PNG export separately on Windows with an OpenGL 3.3-capable graphics driver.
+The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. To check the native renderer, open Studio, let a system finish computing, orbit and zoom the point cloud, and export the canvas as a PNG. Open the PNG to verify the visible result.

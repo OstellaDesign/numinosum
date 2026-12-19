@@ -1,33 +1,28 @@
 #pragma once
 /*
- * numinosum_canvas.h -- OpenGL point-cloud widget with orbit camera.
+ * numinosum_canvas.h -- Raster point-cloud widget with orbit camera.
  *
- * Ports AttractorGLWidget from numinosum.py. Uses modern Qt6 OpenGL
- * (QOpenGLWidget + QOpenGLFunctions + QOpenGLBuffer + QOpenGLShaderProgram)
- * instead of fixed-function GL. Draws N points with per-vertex RGB colors.
+ * Draws depth-tested, soft points with per-vertex RGB colors into a QImage.
  * Orbit camera: left-drag rotates, right-drag pans, wheel zooms. Auto-rotate
  * when no mouse interaction.
  *
  * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
  */
 
-#include <QMatrix4x4>
-#include <QOpenGLBuffer>
-#include <QOpenGLFunctions>
-#include <QOpenGLShaderProgram>
-#include <QOpenGLVertexArrayObject>
-#include <QOpenGLWidget>
+#include <QImage>
 #include <QPoint>
 #include <QTimer>
 #include <QVector3D>
+#include <QWidget>
 
-class NuminosumCanvas : public QOpenGLWidget, protected QOpenGLFunctions {
+#include <vector>
+
+class NuminosumCanvas : public QWidget {
     Q_OBJECT
 public:
     explicit NuminosumCanvas(QWidget *parent = nullptr);
-    ~NuminosumCanvas();
 
-    /* Upload new point cloud. points is interleaved xyzxyz..., colors rgbrgb... */
+    /* Set the point cloud. Points and colors are interleaved XYZ and RGB triples. */
     void setData(const std::vector<float> &points,
                  const std::vector<float> &colors,
                  int n);
@@ -38,14 +33,13 @@ public:
     bool autoRotate() const { return m_autoRotate; }
     void resetCamera();
     float camDistance() const { return m_camDist; }
+    QImage canvasImage();
 
 signals:
     void autoRotateChanged(bool on);
 
 protected:
-    void initializeGL() override;
-    void resizeGL(int w, int h) override;
-    void paintGL() override;
+    void paintEvent(QPaintEvent *event) override;
 
     void mousePressEvent(QMouseEvent *ev) override;
     void mouseReleaseEvent(QMouseEvent *ev) override;
@@ -53,17 +47,14 @@ protected:
     void wheelEvent(QWheelEvent *ev) override;
 
 private:
-    void uploadVBO();
+    void invalidateFrame();
+    void renderFrame();
 
-    /* GPU state */
-    QOpenGLShaderProgram *m_prog = nullptr;
-    QOpenGLVertexArrayObject m_vao;
-    QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
-    QOpenGLBuffer m_cbo{QOpenGLBuffer::VertexBuffer};
-    int  m_nPoints = 0;
-    bool m_pendingUpload = false;
-    std::vector<float> m_pendingPts;
-    std::vector<float> m_pendingCols;
+    std::vector<float> m_points;
+    std::vector<QRgb> m_colors;
+    std::vector<float> m_depth;
+    QImage m_frame;
+    bool m_frameDirty = true;
 
     /* Camera */
     float     m_camDist = 60.0f;
@@ -80,6 +71,5 @@ private:
 
     /* Auto-rotate */
     bool   m_autoRotate = true;
-    float  m_rotateSpeed = 0.18f;
     QTimer m_rotateTimer;
 };

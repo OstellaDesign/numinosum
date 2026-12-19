@@ -1,187 +1,176 @@
 /*
- * numinosum_canvas.cpp -- Modern-GL point cloud + orbit camera.
+ * numinosum_canvas.cpp -- Raster point cloud and orbit camera.
  *
  * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
  */
 
 #include "numinosum_canvas.h"
 
+#include <QMatrix4x4>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QWheelEvent>
+
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
-static const char *kVertSrc = R"(
-#version 330 core
-layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aCol;
-uniform mat4 uMVP;
-uniform float uPointSize;
-out vec3 vCol;
-void main() {
-    gl_Position = uMVP * vec4(aPos, 1.0);
-    gl_PointSize = uPointSize;
-    vCol = aCol;
+namespace {
+constexpr QRgb kBackground = qRgb(5, 4, 4);
+constexpr float kDegreesToRadians = 0.01745329252f;
 }
-)";
-
-static const char *kFragSrc = R"(
-#version 330 core
-in vec3 vCol;
-out vec4 FragColor;
-void main() {
-    /* Soft circular sprite -- discard outside unit disc. */
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float d2 = dot(c, c);
-    if (d2 > 1.0) discard;
-    float a = 1.0 - smoothstep(0.6, 1.0, sqrt(d2));
-    FragColor = vec4(vCol, a);
-}
-)";
 
 NuminosumCanvas::NuminosumCanvas(QWidget *parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
 {
     setMinimumSize(400, 400);
     setFocusPolicy(Qt::StrongFocus);
-    m_rotateTimer.setInterval(16);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    m_rotateTimer.setInterval(32);
     connect(&m_rotateTimer, &QTimer::timeout, this, [this]() {
-        if (m_autoRotate && m_nPoints > 0) {
-            m_azimuth += m_rotateSpeed;
-            update();
+        if (m_autoRotate && !m_colors.empty() && isVisible()) {
+            m_azimuth += 0.36f;
+            invalidateFrame();
         }
     });
     m_rotateTimer.start();
 }
 
-NuminosumCanvas::~NuminosumCanvas() {
-    makeCurrent();
-    if (m_vao.isCreated()) m_vao.destroy();
-    if (m_vbo.isCreated()) m_vbo.destroy();
-    if (m_cbo.isCreated()) m_cbo.destroy();
-    delete m_prog;
-    doneCurrent();
+void NuminosumCanvas::invalidateFrame() {
+    m_frameDirty = true;
+    update();
 }
 
-void NuminosumCanvas::initializeGL() {
-    initializeOpenGLFunctions();
-    glClearColor(5.0f / 255.0f, 4.0f / 255.0f, 4.0f / 255.0f, 1.0f);   /* VOID */
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnable(0x8642); /* GL_PROGRAM_POINT_SIZE */
-
-    m_prog = new QOpenGLShaderProgram;
-    m_prog->addShaderFromSourceCode(QOpenGLShader::Vertex, kVertSrc);
-    m_prog->addShaderFromSourceCode(QOpenGLShader::Fragment, kFragSrc);
-    if (!m_prog->link()) {
-        qWarning("NUMINOSUM shader link failed: %s",
-                 m_prog->log().toUtf8().constData());
-    }
-
-    /* Core profile 3.3 REQUIRES a bound VAO for any draw call. Without
-       this the VBO bindings are silently ignored and nothing renders. */
-    m_vao.create();
-    m_vbo.create();
-    m_cbo.create();
-}
-
-void NuminosumCanvas::resizeGL(int w, int h) {
-    glViewport(0, 0, w, h);
-}
-
-void NuminosumCanvas::uploadVBO() {
-    if (m_pendingPts.empty() || m_pendingCols.empty()) {
-        m_nPoints = 0;
+void NuminosumCanvas::paintEvent(QPaintEvent *) {
+    const QImage image = canvasImage();
+    QPainter painter(this);
+    if (image.isNull()) {
+        painter.fillRect(rect(), QColor::fromRgb(kBackground));
         return;
     }
-    m_vbo.bind();
-    m_vbo.allocate(m_pendingPts.data(),
-                   static_cast<int>(m_pendingPts.size() * sizeof(float)));
-    m_vbo.release();
-    m_cbo.bind();
-    m_cbo.allocate(m_pendingCols.data(),
-                   static_cast<int>(m_pendingCols.size() * sizeof(float)));
-    m_cbo.release();
-    m_nPoints = static_cast<int>(m_pendingPts.size() / 3);
-
-    /* Recenter camera on cloud centroid. */
-    double cx = 0, cy = 0, cz = 0;
-    for (int i = 0; i < m_nPoints; ++i) {
-        cx += m_pendingPts[i * 3 + 0];
-        cy += m_pendingPts[i * 3 + 1];
-        cz += m_pendingPts[i * 3 + 2];
-    }
-    if (m_nPoints > 0) {
-        m_target = QVector3D(
-            static_cast<float>(cx / m_nPoints),
-            static_cast<float>(cy / m_nPoints),
-            static_cast<float>(cz / m_nPoints));
-    }
-
-    m_pendingPts.clear();
-    m_pendingCols.clear();
-    m_pendingUpload = false;
+    painter.drawImage(QPoint(0, 0), image);
 }
 
-void NuminosumCanvas::paintGL() {
-    if (m_pendingUpload) uploadVBO();
+QImage NuminosumCanvas::canvasImage() {
+    renderFrame();
+    return m_frame;
+}
 
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (m_nPoints < 1 || !m_prog) return;
+void NuminosumCanvas::renderFrame() {
+    const qreal scale = devicePixelRatioF();
+    const QSize pixels = size() * scale;
+    if (pixels.isEmpty()) {
+        m_frame = QImage();
+        return;
+    }
+    if (!m_frameDirty && m_frame.size() == pixels && m_frame.devicePixelRatio() == scale) return;
+    if (m_frame.size() != pixels) m_frame = QImage(pixels, QImage::Format_RGB32);
+    if (m_frame.isNull()) return;
 
-    /* Build MVP. Right-handed, Y up. */
-    QMatrix4x4 proj;
-    const float aspect = static_cast<float>(width()) / std::max(1, height());
-    proj.perspective(45.0f, aspect, 0.1f, 10000.0f);
+    m_frame.setDevicePixelRatio(scale);
+    m_frame.fill(kBackground);
+    m_frameDirty = false;
+    if (m_colors.empty()) return;
 
+    const int rows = pixels.height();
+    const int columns = pixels.width();
+    m_depth.resize(static_cast<size_t>(rows) * columns);
+    std::fill(m_depth.begin(), m_depth.end(), std::numeric_limits<float>::infinity());
+    auto *base = reinterpret_cast<QRgb *>(m_frame.bits());
+    const qsizetype stride = m_frame.bytesPerLine() / sizeof(QRgb);
+
+    QMatrix4x4 projection;
+    projection.perspective(45.0f, static_cast<float>(columns) / rows, 0.1f, 10000.0f);
     QMatrix4x4 view;
     view.translate(0.0f, 0.0f, -m_camDist);
     view.rotate(m_elevation, 1, 0, 0);
-    view.rotate(m_azimuth,   0, 1, 0);
+    view.rotate(m_azimuth, 0, 1, 0);
     view.translate(-m_target);
+    const QMatrix4x4 mvp = projection * view;
+    const float *matrix = mvp.constData();   // Column-major.
+    const float radius = std::max(1.0f, m_pointSize) * 0.5f;
+    const float inverseRadius = 1.0f / radius;
 
-    const QMatrix4x4 mvp = proj * view;
+    for (size_t i = 0; i < m_colors.size(); ++i) {
+        const float x = m_points[i * 3];
+        const float y = m_points[i * 3 + 1];
+        const float z = m_points[i * 3 + 2];
+        const float w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+        if (!(w > 0.0f)) continue;
+        const float clipX = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
+        const float clipY = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
+        const float clipZ = matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14];
+        if (!(std::abs(clipX) <= w && std::abs(clipY) <= w && std::abs(clipZ) <= w)) continue;
 
-    m_prog->bind();
-    m_prog->setUniformValue("uMVP", mvp);
-    m_prog->setUniformValue("uPointSize", m_pointSize);
+        const float inverseW = 1.0f / w;
+        const float centerX = columns * 0.5f * (1.0f + clipX * inverseW);
+        const float centerY = rows * 0.5f * (1.0f - clipY * inverseW);
+        const float depth = clipZ * inverseW;
+        const int left = std::max(0, static_cast<int>(std::floor(centerX - radius)));
+        const int right = std::min(columns, static_cast<int>(std::ceil(centerX + radius)));
+        const int top = std::max(0, static_cast<int>(std::floor(centerY - radius)));
+        const int bottom = std::min(rows, static_cast<int>(std::ceil(centerY + radius)));
+        const QRgb color = m_colors[i];
 
-    m_vao.bind();
-
-    m_vbo.bind();
-    m_prog->enableAttributeArray(0);
-    m_prog->setAttributeBuffer(0, GL_FLOAT, 0, 3, 0);
-
-    m_cbo.bind();
-    m_prog->enableAttributeArray(1);
-    m_prog->setAttributeBuffer(1, GL_FLOAT, 0, 3, 0);
-
-    glDrawArrays(GL_POINTS, 0, m_nPoints);
-
-    m_vbo.release();
-    m_cbo.release();
-    m_vao.release();
-    m_prog->release();
+        for (int row = top; row < bottom; ++row) {
+            const float dy = (row + 0.5f - centerY) * inverseRadius;
+            const float dy2 = dy * dy;
+            QRgb *line = base + row * stride;
+            float *depthLine = m_depth.data() + static_cast<size_t>(row) * columns;
+            for (int column = left; column < right; ++column) {
+                if (depth >= depthLine[column]) continue;
+                const float dx = (column + 0.5f - centerX) * inverseRadius;
+                const float distance2 = dx * dx + dy2;
+                if (distance2 >= 1.0f) continue;
+                depthLine[column] = depth;
+                if (distance2 <= 0.36f) {
+                    line[column] = color;
+                    continue;
+                }
+                // Match the original point shader's smooth outer edge.
+                const float edge = (std::sqrt(distance2) - 0.6f) / 0.4f;
+                const float opacity = 1.0f - edge * edge * (3.0f - 2.0f * edge);
+                const float background = 1.0f - opacity;
+                const QRgb underneath = line[column];
+                line[column] = qRgb(qRound(qRed(color) * opacity + qRed(underneath) * background),
+                                    qRound(qGreen(color) * opacity + qGreen(underneath) * background),
+                                    qRound(qBlue(color) * opacity + qBlue(underneath) * background));
+            }
+        }
+    }
 }
 
 void NuminosumCanvas::setData(const std::vector<float> &points,
                               const std::vector<float> &colors, int n)
 {
-    m_pendingPts = points;
-    m_pendingCols = colors;
-    m_pendingUpload = true;
-    (void)n;
-    update();
+    const size_t count = std::min({static_cast<size_t>(std::max(n, 0)), points.size() / 3, colors.size() / 3});
+    m_points.assign(points.begin(), points.begin() + count * 3);
+    m_colors.resize(count);
+    if (count > 0) {
+        double cx = 0.0, cy = 0.0, cz = 0.0;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t component = i * 3;
+            cx += points[component];
+            cy += points[component + 1];
+            cz += points[component + 2];
+            m_colors[i] = qRgb(qRound(std::clamp(colors[component], 0.0f, 1.0f) * 255.0f),
+                               qRound(std::clamp(colors[component + 1], 0.0f, 1.0f) * 255.0f),
+                               qRound(std::clamp(colors[component + 2], 0.0f, 1.0f) * 255.0f));
+        }
+        m_target = QVector3D(static_cast<float>(cx / count), static_cast<float>(cy / count),
+                             static_cast<float>(cz / count));
+    }
+    invalidateFrame();
 }
 
-void NuminosumCanvas::setCamDistance(float d) {
-    m_camDist = std::clamp(d, 0.5f, 5000.0f);
-    update();
+void NuminosumCanvas::setCamDistance(float distance) {
+    m_camDist = std::clamp(distance, 0.5f, 5000.0f);
+    invalidateFrame();
 }
 
-void NuminosumCanvas::setPointSize(float s) {
-    m_pointSize = std::clamp(s, 0.5f, 12.0f);
-    update();
+void NuminosumCanvas::setPointSize(float size) {
+    m_pointSize = std::clamp(size, 0.5f, 12.0f);
+    invalidateFrame();
 }
 
 void NuminosumCanvas::setAutoRotate(bool on) {
@@ -191,52 +180,50 @@ void NuminosumCanvas::setAutoRotate(bool on) {
 }
 
 void NuminosumCanvas::resetCamera() {
-    m_azimuth   = 45.0f;
+    m_azimuth = 45.0f;
     m_elevation = 30.0f;
-    update();
+    invalidateFrame();
 }
 
-void NuminosumCanvas::mousePressEvent(QMouseEvent *ev) {
-    if (ev->button() == Qt::LeftButton) {
-        m_lastLeft = ev->pos();
+void NuminosumCanvas::mousePressEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton) {
+        m_lastLeft = event->pos();
         m_draggingLeft = true;
         setAutoRotate(false);
-    } else if (ev->button() == Qt::RightButton) {
-        m_lastRight = ev->pos();
+    } else if (event->button() == Qt::RightButton) {
+        m_lastRight = event->pos();
         m_draggingRight = true;
     }
 }
 
-void NuminosumCanvas::mouseReleaseEvent(QMouseEvent *ev) {
-    if (ev->button() == Qt::LeftButton)  m_draggingLeft  = false;
-    if (ev->button() == Qt::RightButton) m_draggingRight = false;
+void NuminosumCanvas::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton) m_draggingLeft = false;
+    if (event->button() == Qt::RightButton) m_draggingRight = false;
 }
 
-void NuminosumCanvas::mouseMoveEvent(QMouseEvent *ev) {
+void NuminosumCanvas::mouseMoveEvent(QMouseEvent *event) {
     if (m_draggingLeft) {
-        const int dx = ev->pos().x() - m_lastLeft.x();
-        const int dy = ev->pos().y() - m_lastLeft.y();
-        m_azimuth   += dx * 0.4f;
-        m_elevation = std::clamp(m_elevation + dy * 0.4f, -89.0f, 89.0f);
-        m_lastLeft = ev->pos();
-        update();
+        const QPoint delta = event->pos() - m_lastLeft;
+        m_azimuth += delta.x() * 0.4f;
+        m_elevation = std::clamp(m_elevation + delta.y() * 0.4f, -89.0f, 89.0f);
+        m_lastLeft = event->pos();
+        invalidateFrame();
     }
     if (m_draggingRight) {
-        const int dx = ev->pos().x() - m_lastRight.x();
-        const int dy = ev->pos().y() - m_lastRight.y();
+        const QPoint delta = event->pos() - m_lastRight;
         const float scale = m_camDist * 0.002f;
-        const float azRad = m_azimuth * static_cast<float>(M_PI) / 180.0f;
-        m_target.setX(m_target.x() - dx * scale * std::cos(azRad));
-        m_target.setZ(m_target.z() + dx * scale * std::sin(azRad));
-        m_target.setY(m_target.y() + dy * scale);
-        m_lastRight = ev->pos();
-        update();
+        const float azimuth = m_azimuth * kDegreesToRadians;
+        m_target.setX(m_target.x() - delta.x() * scale * std::cos(azimuth));
+        m_target.setZ(m_target.z() + delta.x() * scale * std::sin(azimuth));
+        m_target.setY(m_target.y() + delta.y() * scale);
+        m_lastRight = event->pos();
+        invalidateFrame();
     }
 }
 
-void NuminosumCanvas::wheelEvent(QWheelEvent *ev) {
-    const float delta = ev->angleDelta().y();
-    const float factor = (delta > 0) ? 0.9f : 1.1f;
-    setCamDistance(m_camDist * factor);
-    ev->accept();
+void NuminosumCanvas::wheelEvent(QWheelEvent *event) {
+    const int delta = event->angleDelta().y();
+    if (delta == 0) return;
+    setCamDistance(m_camDist * (delta > 0 ? 0.9f : 1.1f));
+    event->accept();
 }

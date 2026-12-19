@@ -1,6 +1,6 @@
 /*
  * NUMINOSUM C++ EDITION -- Entry Point
- * 3D strange-attractor explorer: 16 systems, RK4 integrator, OpenGL
+ * 3D strange-attractor explorer: 16 systems, RK4 integrator, raster
  * point-cloud renderer with orbit camera.
  *
  * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
@@ -10,7 +10,6 @@
 #include <QApplication>
 #include <QDebug>
 #include "armistice/armistice_runtime.h"
-#include <QSurfaceFormat>
 
 #ifdef QT_STATICPLUGIN
 #include <QtPlugin>
@@ -42,16 +41,6 @@ public:
 int main(int argc, char *argv[]) {
     QApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
-    QApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
-
-    /* Request core-profile 3.3 so our #version 330 shaders compile. */
-    QSurfaceFormat fmt;
-    fmt.setVersion(3, 3);
-    fmt.setProfile(QSurfaceFormat::CoreProfile);
-    fmt.setDepthBufferSize(24);
-    fmt.setSamples(4);
-    QSurfaceFormat::setDefaultFormat(fmt);
-
     QApplication app(argc, argv);
     app.setApplicationName("Numinosum");
     app.setOrganizationName("Armistice");
