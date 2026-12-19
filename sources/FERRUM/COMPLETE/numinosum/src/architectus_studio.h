@@ -76,6 +76,8 @@ private:
     QLabel *m_p1Key = nullptr;   QLabel *m_p1Val = nullptr;
     QLabel *m_p2Key = nullptr;   QLabel *m_p2Val = nullptr;
     QLabel *m_vKey  = nullptr;   QLabel *m_vVal  = nullptr;
+    QLabel *m_pointVal = nullptr;
+    QLabel *m_iterVal = nullptr;
     QWidget *m_p0Row = nullptr;
     QWidget *m_p1Row = nullptr;
     QWidget *m_p2Row = nullptr;

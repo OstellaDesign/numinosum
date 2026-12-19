@@ -312,18 +312,17 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
     /* Point size + iterations */
     appearanceLayout->addWidget(new ArmisticeSectionLabel("POINT SIZE"));
     {
-        QLabel *k, *v; QSlider *s;
-        addSliderRow(k, s, v, "Size", 160, "1.6");
-        m_pointSlider = s;
+        QLabel *key;
+        const int defaultSize = valToPos(1.6, 0.5, 7.0);
+        addSliderRow(key, m_pointSlider, m_pointVal, "Size", defaultSize, "1.6");
         connect(m_pointSlider, &QSlider::valueChanged, this, &ArchitectusStudio::onPointSizeChanged);
-        Armistice::enhanceSlider(m_pointSlider, 160);
+        Armistice::enhanceSlider(m_pointSlider, defaultSize);
     }
     rowTarget = lay;
     lay->addWidget(new ArmisticeSectionLabel("SAMPLING"));
     {
-        QLabel *k, *v; QSlider *s;
-        addSliderRow(k, s, v, "Points", 200, "200k");
-        m_iterSlider = s;
+        QLabel *key;
+        addSliderRow(key, m_iterSlider, m_iterVal, "Points", 200, "200k");
         m_iterSlider->setRange(50, 1000);   /* 50k..1M iterations */
         m_iterSlider->setValue(200);
         connect(m_iterSlider, &QSlider::valueChanged, this, &ArchitectusStudio::onIterChanged);
@@ -553,11 +552,13 @@ void ArchitectusStudio::onColorModeChanged(int mode) {
 
 void ArchitectusStudio::onPointSizeChanged(int val) {
     const float sz = 0.5f + (val / 1000.0f) * 6.5f;   /* 0.5 .. 7.0 */
+    m_pointVal->setText(QString::number(sz, 'f', 1));
     if (m_canvas) m_canvas->setPointSize(sz);
 }
 
 void ArchitectusStudio::onIterChanged(int val) {
     m_nIter = val * 1000;     /* slider in 'k' units */
+    m_iterVal->setText(QString::number(val) + QStringLiteral("k"));
     updateMeta();
     scheduleRecompute();
 }
