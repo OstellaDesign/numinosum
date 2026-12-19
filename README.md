@@ -1,6 +1,10 @@
 # Numinosum
 
-Numinosum is a Windows studio for exploring three-dimensional attractors. Pick a system such as Lorenz, Aizawa, or Cosmopoiesis 3D, change its parameters, and see how its trajectory takes shape. Drag to orbit, right-drag to pan, and scroll to zoom.
+Numinosum is a Windows studio for exploring 30 dynamical-system presets. Pick a system such as Lorenz, Aizawa, a Sprott flow, or Cosmopoiesis 3D, change its parameters, and see how its trajectory takes shape. Drag to orbit, right-drag to pan, and scroll to zoom.
+
+![Numinosum shows the colored Cosmopoiesis 3D attractor and its V-Tax control set to 0.300](docs/images/numinosum-cosmopoiesis.png)
+
+*Cosmopoiesis 3D at its default V-Tax, rendered by the standalone preview on Windows.*
 
 - Color the trajectory by velocity, time, or position. Adjust sampling and point size to change the rendering.
 - Press **Space** to toggle auto-rotation or **R** to reset the view.
