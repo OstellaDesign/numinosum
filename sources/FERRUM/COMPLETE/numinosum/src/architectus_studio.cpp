@@ -429,10 +429,10 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
     });
     lay->addWidget(m_btnReset);
 
-    m_btnShot = new QPushButton("Save canvas PNG");
+    m_btnShot = new QPushButton("Export PNG");
     m_btnShot->setMinimumHeight(34);
     m_btnShot->setCursor(Qt::PointingHandCursor);
-    m_btnShot->setToolTip(tr("Export the current canvas as PNG (Ctrl+S)."));
+    m_btnShot->setToolTip(tr("Export the current canvas as a PNG (Ctrl+E or Ctrl+S)."));
     m_btnShot->setStyleSheet(primaryCss);
     connect(m_btnShot, &QPushButton::clicked, this, &ArchitectusStudio::screenshot);
     lay->addWidget(m_btnShot);
@@ -612,7 +612,7 @@ void ArchitectusStudio::screenshot() {
     const QString defaultName = QString("NUMINOSUM_%1_%2.png")
         .arg(numinosum::presets()[m_presetIdx].name).arg(stamp);
     QString clean = defaultName; clean.replace(' ', '_');
-    const QString path = QFileDialog::getSaveFileName(this, "Secure PNG",
+    const QString path = QFileDialog::getSaveFileName(this, "Export PNG",
                                                       outDir + "/" + clean,
                                                       "PNG Image (*.png)");
     if (path.isEmpty()) return;
