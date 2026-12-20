@@ -245,7 +245,7 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
     m_p1Row = addSliderRow(m_p1Key, m_p1Slider, m_p1Val, "", 500, "");
     m_p2Row = addSliderRow(m_p2Key, m_p2Slider, m_p2Val, "", 500, "");
     const int viscosityDefault = valToPos(numinosum::V_VISC_LEGACY, 0.0, 1.0);
-    m_vRow = addSliderRow(m_vKey, m_vSlider, m_vVal, "V-TAX", viscosityDefault,
+    m_vRow = addSliderRow(m_vKey, m_vSlider, m_vVal, "V-Tax", viscosityDefault,
                          QString::number(numinosum::V_VISC_LEGACY, 'f', 3));
     m_vSlider->setToolTip(tr("Viscosity coupling. Operational default is %1.")
                               .arg(numinosum::V_VISC_LEGACY, 0, 'f', 3));
@@ -437,9 +437,16 @@ void ArchitectusStudio::applyPresetDefaults(int idx) {
 
 void ArchitectusStudio::updateSliderLabels() {
     const auto &ps = numinosum::presets()[m_presetIdx];
-    m_p0Key->setText(QString(ps.p0Label).toUpper());
-    m_p1Key->setText(QString(ps.p1Label).toUpper());
-    m_p2Key->setText(QString(ps.p2Label).toUpper());
+    // Keep mathematical symbols (a, A, m0, …) in their original case.
+    const auto parameterName = [](const char *token) {
+        auto label = QString::fromUtf8(token);
+        if (label.size() > 2) label[0] = label[0].toUpper();
+        if (label == "mu") return QStringLiteral("Mu");
+        return label;
+    };
+    m_p0Key->setText(parameterName(ps.p0Label));
+    m_p1Key->setText(parameterName(ps.p1Label));
+    m_p2Key->setText(parameterName(ps.p2Label));
     m_p0Slider->setAccessibleName(m_p0Key->text());
     m_p1Slider->setAccessibleName(m_p1Key->text());
     m_p2Slider->setAccessibleName(m_p2Key->text());
