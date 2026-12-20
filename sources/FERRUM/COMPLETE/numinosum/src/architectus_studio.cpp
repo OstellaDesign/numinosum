@@ -4,8 +4,11 @@
  * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
  */
 
+#include "armistice/armistice_dialog.h"
+#include "armistice/armistice_ui_state.h"
+#include "armistice/armistice_png.h"
+#include "armistice/armistice_export_notice.h"
 #include "architectus_studio.h"
-#include <QMessageBox>
 #include "armistice/armistice_paths.h"
 
 #include "armistice/armistice_anim.h"
@@ -53,7 +56,7 @@ ArchitectusStudio::ArchitectusStudio(QWidget *parent)
 {
     setWindowTitle("NUMINOSUM // 3D Strange Attractors");
     applyWindowPreset(this, WindowPreset::Canvas);
-    armisticeFramelessSetup(this);
+    armisticeFramelessSetup(this, WindowKey::CloseX | WindowKey::Maximize);
     setStatusBar(nullptr);
     setAttribute(Qt::WA_TranslucentBackground, false);
     /* QA-swarm fix: delete the studio (and its GL context + worker) on close
@@ -70,16 +73,6 @@ ArchitectusStudio::ArchitectusStudio(QWidget *parent)
     m_titleBar = new ArmisticeTitleBar(this, "NUMINOSUM", IDENTITY_LAT);
     rootLayout->addWidget(m_titleBar);
 
-    connect(m_titleBar, &ArmisticeTitleBar::minimizeClicked, this, [this]() {
-        ArmisticeAnim::minimize(this);
-    });
-    connect(m_titleBar, &ArmisticeTitleBar::maximizeClicked, this, [this]() {
-        if (isMaximized()) ArmisticeAnim::unmaximize(this);
-        else               ArmisticeAnim::maximize(this);
-    });
-    connect(m_titleBar, &ArmisticeTitleBar::closeClicked, this, [this]() {
-        ArmisticeAnim::closeFade(this);   // fade-to-void, mirror of minimize
-    });
 
     QWidget *content = new QWidget;
     QHBoxLayout *contentLayout = new QHBoxLayout(content);
@@ -233,11 +226,6 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
     auto addSliderRow = [&](QLabel *&keyLabel, QSlider *&slider, QLabel *&valLabel,
                             const QString &keyText, int initPos,
                             const QString &initVal) -> QWidget * {
-        QWidget *row = new QWidget;
-        row->setStyleSheet("background: transparent;");
-        auto *rl = new QHBoxLayout(row);
-        rl->setContentsMargins(0, 0, 0, 0);
-        rl->setSpacing(8);
         keyLabel = new QLabel(keyText);
         keyLabel->setMinimumWidth(keyWidth);
         keyLabel->setStyleSheet(keyCss);
@@ -245,15 +233,9 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
         slider->setRange(0, 1000);
         slider->setValue(initPos);
         slider->setStyleSheet(sliderCss);
-        slider->setAccessibleName(keyText);
-        keyLabel->setBuddy(slider);
         valLabel = new QLabel(initVal);
-        valLabel->setFixedWidth(valueWidth);
-        valLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         valLabel->setStyleSheet(valueCss);
-        rl->addWidget(keyLabel);
-        rl->addWidget(slider, 1);
-        rl->addWidget(valLabel);
+        auto *row = Armistice::SliderRow::readout(slider, valLabel, valueWidth, keyLabel, true);
         rowTarget->addWidget(row);
         return row;
     };
@@ -344,10 +326,7 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
         statusKey->setStyleSheet(keyCss);
         m_phaseLabel = new QLabel("READY");
         m_phaseLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_phaseLabel->setStyleSheet(QString(
-            "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
-            "letter-spacing: 2px; color: %1; background: transparent;"
-        ).arg(toHex(Palette::OPHANIM)));
+        Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Palette::OPHANIM);
         hl->addWidget(statusKey, 1);
         hl->addWidget(m_phaseLabel);
         lay->addWidget(row);
@@ -374,22 +353,7 @@ void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
 
     const auto commandStyle = [&](bool primary) {
         if (highContrast) return QString();
-        const QColor surface = primary ? Armistice::blend(Palette::SERAPH, c1, 0.13)
-                                       : Palette::SERAPH;
-        const QString selection = toHex(Armistice::blend(Palette::SERAPH, c1, 0.55));
-        return QStringLiteral(
-            "QPushButton {font-family:'Inter','Segoe UI';font-size:12px;font-weight:%1;"
-            "color:%2;background:%3;border:1px solid %4;border-radius:3px;padding:5px 8px;}"
-            "QPushButton:hover {background:%5;}"
-            "QPushButton:checked {color:%6;background:%5;border-color:%7;}"
-            "QPushButton:pressed {background:%8;}"
-            "QPushButton:focus {border-color:%9;}")
-            .arg(primary ? QStringLiteral("700") : QStringLiteral("600"),
-                 toHex(Palette::PRUINA), toHex(surface),
-                 primary ? selection : toHex(Palette::EIGENGRAU),
-                 toHex(Armistice::blend(surface, c1, 0.11)),
-                 Armistice::ensureContrast(c1, Palette::SERAPH, 4.5), selection,
-                 toHex(Armistice::blend(surface, c1, 0.21)), focus);
+        return Armistice::segmentedButtonCss(c1, focus, primary, Armistice::SegmentStyle::Tinted);
     };
     const QString primaryCss = commandStyle(true);
     const QString secondaryCss = commandStyle(false);
@@ -578,10 +542,7 @@ void ArchitectusStudio::recompute() {
         return;
     }
     m_phaseLabel->setText("COMPUTING");
-    m_phaseLabel->setStyleSheet(QString(
-        "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(toHex(Palette::VENENUM)));
+    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Palette::VENENUM);
     m_worker->configure(m_requestEpoch, m_presetIdx, m_nIter, m_nWarmup,
                         m_p0, m_p1, m_p2, m_vVisc, m_colorMode);
     m_worker->start();
@@ -596,35 +557,32 @@ void ArchitectusStudio::onWorkerFinished(quint64 epoch,
     if (cancelled || epoch != m_requestEpoch) return;
     if (m_canvas) m_canvas->setData(std::move(pts), std::move(cols), n);
     m_phaseLabel->setText(diverged ? "DIVERGED" : (n > 0 ? "READY" : "EMPTY"));
-    m_phaseLabel->setStyleSheet(QString(
-        "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(toHex(diverged ? Palette::RUBEDO : Palette::OPHANIM)));
+    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, diverged ? Palette::RUBEDO : Palette::OPHANIM);
 }
 
 void ArchitectusStudio::screenshot() {
     if (!m_canvas) return;
     const QImage img = m_canvas->canvasImage();
-    const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
-    const QString outDir = Armistice::Paths::exportPath(QStringLiteral("CANON/MATERIA/APP/NUMINOSUM"));
-    if (outDir.isEmpty()) { QMessageBox::warning(this, "Export unavailable", "No writable export directory is available. Check user-profile permissions."); return; }
+    const Armistice::UiState ui(QStringLiteral("numinosum"));
+    const QString defaultName = Armistice::exportPngName(QStringLiteral("NUMINOSUM"), numinosum::presets()[m_presetIdx].name);
+    const QString outDir = ui.exportFolder(
+        Armistice::Paths::exportPath(QStringLiteral("CANON/MATERIA/APP/NUMINOSUM")));
+    if (outDir.isEmpty()) { Armistice::warning(this, "Export unavailable", "No writable export directory is available. Check user-profile permissions."); return; }
     QDir().mkpath(outDir);
-    const QString defaultName = QString("NUMINOSUM_%1_%2.png")
-        .arg(numinosum::presets()[m_presetIdx].name).arg(stamp);
-    QString clean = defaultName; clean.replace(' ', '_');
     const QString path = QFileDialog::getSaveFileName(this, "Export PNG",
-                                                      outDir + "/" + clean,
+                                                      outDir + "/" + defaultName,
                                                       "PNG Image (*.png)");
     if (path.isEmpty()) return;
-    /* QA-swarm fix: honor img.save()'s return so a write to a read-only/full
+    /* QA-swarm fix: honor the PNG writer's return so a write to a read-only/full
        location surfaces a failure instead of silently reporting success. */
-    const bool ok = img.save(path, "PNG");
+    const bool ok = Armistice::savePngAtomic(img, path);
+    if (ok) {
+        ui.rememberExport(path);
+        Armistice::showExportNotice(this, path);
+    }
     if (m_phaseLabel) {
         m_phaseLabel->setText(ok ? "SAVED" : "SAVE FAILED");
-        m_phaseLabel->setStyleSheet(QString(
-            "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
-            "letter-spacing: 2px; color: %1; background: transparent;"
-        ).arg(toHex(ok ? Palette::OPHANIM : Palette::RUBEDO)));
+        Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, ok ? Palette::OPHANIM : Palette::RUBEDO);
     }
 }
 
@@ -647,14 +605,7 @@ void ArchitectusStudio::keyPressEvent(QKeyEvent *event) {
             m_phaseLabel->setText(tr("Stopped"));
             return;
         }
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (now - m_lastEscTime < 500) { close(); return; }
-        m_lastEscTime = now;
-        return;
-    }
-    if (k == Qt::Key_X && !(event->modifiers() & Qt::ControlModifier)) { close(); return; }
-    if (k == Qt::Key_F || k == Qt::Key_F11) {
-        if (isMaximized()) showNormal(); else showMaximized();
+        Armistice::confirmEscape(this, event);
         return;
     }
     if (k == Qt::Key_Space) { toggleAutoRotate(); return; }

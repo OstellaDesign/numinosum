@@ -51,17 +51,8 @@ int main(int argc, char *argv[]) {
     app.setStyleSheet(Armistice::mundaneCss());
     Armistice::Logger::init("NUMINOSUM");
 
-    auto *launcher = new NuminosumLauncher;
-    /* QA-swarm fix: the launcher self-deletes when launchAction() close()s it
-       (it emits launched -- which builds the studio synchronously -- then
-       close()s and is never referenced again), so the parentless launcher is
-       no longer leaked. The studio uses WA_DeleteOnClose to free itself. */
-    launcher->setAttribute(Qt::WA_DeleteOnClose, true);
-    QObject::connect(launcher, &ArmisticeLauncher::launched,
-                     [](const QString &) {
-        auto *studio = new ArchitectusStudio;
-        studio->show();
+    NuminosumLauncher launcher;
+    return Armistice::runApp(launcher, [](const QString&) {
+        return new ArchitectusStudio;
     });
-    launcher->show();
-    return app.exec();
 }
