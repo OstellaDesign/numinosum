@@ -15,6 +15,9 @@ void NuminosumWorker::configure(quint64 epoch, int presetIdx,
                                 numinosum::ColorMode colorMode)
 {
     Q_ASSERT(!isRunning());
+    if (m_presetIdx != presetIdx || m_nIter != nIter || m_nWarmup != nWarmup
+        || m_p0 != p0 || m_p1 != p1 || m_p2 != p2 || m_vVisc != vVisc)
+        m_cached.reset();
     m_epoch = epoch;
     m_presetIdx = presetIdx;
     m_nIter = nIter;
@@ -35,39 +38,43 @@ void NuminosumWorker::run()
         return;
     }
 
-    const auto cancel = [this]() { return isInterruptionRequested(); };
-    const auto& preset = catalog[m_presetIdx];
-    numinosum::Trajectory trajectory;
+    if (!m_cached) {
+        const auto cancel = [this]() { return isInterruptionRequested(); };
+        const auto& preset = catalog[m_presetIdx];
+        numinosum::Trajectory trajectory;
 
-    if (preset.isMap) {
-        trajectory = numinosum::iterateCosmo3D(
-            m_nIter, m_nWarmup, preset.x0, preset.y0, preset.z0,
-            m_p0, m_p1, m_p2, m_vVisc, cancel);
-    } else {
-        const int formulaId = m_presetIdx - 1;
-        if (formulaId == 28) {
-            trajectory = numinosum::integrateMackeyGlass(
-                m_nIter, m_nWarmup, preset.dt, preset.x0,
-                m_p0, m_p1, m_p2, cancel);
+        if (preset.isMap) {
+            trajectory = numinosum::iterateCosmo3D(
+                m_nIter, m_nWarmup, preset.x0, preset.y0, preset.z0,
+                m_p0, m_p1, m_p2, m_vVisc, cancel);
         } else {
-            trajectory = numinosum::integrateRK4(
-                formulaId, m_nIter, m_nWarmup, preset.dt,
-                preset.x0, preset.y0, preset.z0,
-                m_p0, m_p1, m_p2, cancel);
+            const int formulaId = m_presetIdx - 1;
+            if (formulaId == 28) {
+                trajectory = numinosum::integrateMackeyGlass(
+                    m_nIter, m_nWarmup, preset.dt, preset.x0,
+                    m_p0, m_p1, m_p2, cancel);
+            } else {
+                trajectory = numinosum::integrateRK4(
+                    formulaId, m_nIter, m_nWarmup, preset.dt,
+                    preset.x0, preset.y0, preset.z0,
+                    m_p0, m_p1, m_p2, cancel);
+            }
         }
-    }
 
-    if (trajectory.cancelled || isInterruptionRequested()) {
-        emit resultReady(m_epoch, {}, {}, 0,
-                         trajectory.diverged, true);
-        return;
-    }
-    if (trajectory.n < 1) {
-        emit resultReady(m_epoch, {}, {}, 0,
-                         trajectory.diverged, false);
-        return;
-    }
+        if (trajectory.cancelled || isInterruptionRequested()) {
+            emit resultReady(m_epoch, {}, {}, 0,
+                             trajectory.diverged, true);
+            return;
+        }
+        if (trajectory.n < 1) {
+            emit resultReady(m_epoch, {}, {}, 0,
+                             trajectory.diverged, false);
+            return;
+        }
 
+        m_cached = std::make_shared<const numinosum::Trajectory>(std::move(trajectory));
+    }
+    const auto &trajectory = *m_cached;
     auto colors = numinosum::computeColors(
         m_colorMode, trajectory.points, trajectory.vels, trajectory.n);
     if (isInterruptionRequested()) {
@@ -75,7 +82,7 @@ void NuminosumWorker::run()
                          trajectory.diverged, true);
         return;
     }
-    emit resultReady(m_epoch, std::move(trajectory.points),
-                     std::move(colors), trajectory.n,
+    emit resultReady(m_epoch, numinosum::Buffer(m_cached, &trajectory.points),
+                     std::make_shared<const std::vector<float>>(std::move(colors)), trajectory.n,
                      trajectory.diverged, false);
 }

@@ -588,13 +588,13 @@ void ArchitectusStudio::recompute() {
 }
 
 void ArchitectusStudio::onWorkerFinished(quint64 epoch,
-                                         std::vector<float> pts,
-                                         std::vector<float> cols,
+                                         numinosum::Buffer pts,
+                                         numinosum::Buffer cols,
                                          int n, bool diverged,
                                          bool cancelled)
 {
     if (cancelled || epoch != m_requestEpoch) return;
-    if (m_canvas) m_canvas->setData(pts, cols, n);
+    if (m_canvas) m_canvas->setData(std::move(pts), std::move(cols), n);
     m_phaseLabel->setText(diverged ? "DIVERGED" : (n > 0 ? "READY" : "EMPTY"));
     m_phaseLabel->setStyleSheet(QString(
         "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
@@ -633,8 +633,20 @@ void ArchitectusStudio::toggleAutoRotate() {
 }
 
 void ArchitectusStudio::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_E && event->modifiers() == Qt::ControlModifier) {
+        if (!event->isAutoRepeat()) screenshot();
+        return;
+    }
     const int k = event->key();
     if (k == Qt::Key_Escape) {
+        if (event->isAutoRepeat()) return;
+        if (m_debounce.isActive() || (m_worker && m_worker->isRunning())) {
+            ++m_requestEpoch;
+            m_debounce.stop();
+            if (m_worker && m_worker->isRunning()) m_worker->requestInterruption();
+            m_phaseLabel->setText(tr("Stopped"));
+            return;
+        }
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (now - m_lastEscTime < 500) { close(); return; }
         m_lastEscTime = now;

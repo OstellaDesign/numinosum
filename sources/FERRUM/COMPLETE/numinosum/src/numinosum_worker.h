@@ -23,14 +23,15 @@ public:
 
 signals:
     void resultReady(quint64 epoch,
-                     std::vector<float> points,
-                     std::vector<float> colors,
+                     numinosum::Buffer points,
+                     numinosum::Buffer colors,
                      int n, bool diverged, bool cancelled);
 
 protected:
     void run() override;
 
 private:
+    std::shared_ptr<const numinosum::Trajectory> m_cached;
     quint64 m_epoch = 0;
     int m_presetIdx = 0;
     int m_nIter = 200000;

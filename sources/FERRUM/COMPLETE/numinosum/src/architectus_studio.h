@@ -42,8 +42,8 @@ private slots:
     void onColorModeChanged(int mode);
     void onPointSizeChanged(int val);
     void onIterChanged(int val);
-    void onWorkerFinished(quint64 epoch, std::vector<float> pts,
-                          std::vector<float> cols, int n,
+    void onWorkerFinished(quint64 epoch, numinosum::Buffer pts,
+                          numinosum::Buffer cols, int n,
                           bool diverged, bool cancelled);
     void recompute();
     void screenshot();

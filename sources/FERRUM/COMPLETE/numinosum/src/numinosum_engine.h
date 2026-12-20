@@ -15,7 +15,9 @@
 #include <string>
 #include <vector>
 
+#include <memory>
 namespace numinosum {
+using Buffer = std::shared_ptr<const std::vector<float>>;
 
 constexpr double V_VISC = 0.3036887665730936;   /* Cosmopoiesis 3D coupling; ln(F^3), canonized 2026-05-22 (was 0.3) */
 constexpr double V_VISC_LEGACY = 0.3;           /* Pre-canon Numinosum / Ananke dialect. */

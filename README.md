@@ -8,12 +8,12 @@ Numinosum is a Windows studio for exploring 30 dynamical-system presets. Pick a 
 
 - Color the trajectory by velocity, time, or position. Adjust sampling and point size to change the rendering.
 - Press **Space** to toggle auto-rotation or **R** to reset the view.
-- Press **Ctrl+S** to export the rendered canvas as a PNG.
+- Press **Ctrl+E** or **Ctrl+S** to export the rendered canvas as a PNG.
 - Cosmopoiesis 3D has a **V-Tax** control with an operational default of **0.300**. Each system shows the controls it uses.
 
 ## Windows preview
 
-Download the unsigned `numinosum.exe` for Windows x64 from the [preview release](https://github.com/OstellaDesign/numinosum/releases/tag/v0.1.2). Open it from a writable folder and press **1** or choose **Initialize Sequence**. The app draws its 3D point clouds in software. Its portable settings, logs, and default exports live in `data` beside the executable.
+Download the unsigned `numinosum.exe` for Windows x64 from the [preview release](https://github.com/OstellaDesign/numinosum/releases/tag/v0.1.3). Open it from a writable folder and press **1** or choose **Initialize Sequence**. The app draws its 3D point clouds in software. Its portable settings, logs, and default exports live in `data` beside the executable.
 
 [Build from source](build.md) · [Third-party notices](third_party/index.md)
 

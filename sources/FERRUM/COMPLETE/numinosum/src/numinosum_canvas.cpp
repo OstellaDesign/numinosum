@@ -92,9 +92,9 @@ void NuminosumCanvas::renderFrame() {
     const float inverseRadius = 1.0f / radius;
 
     for (size_t i = 0; i < m_colors.size(); ++i) {
-        const float x = m_points[i * 3];
-        const float y = m_points[i * 3 + 1];
-        const float z = m_points[i * 3 + 2];
+        const float x = (*m_points)[i * 3];
+        const float y = (*m_points)[i * 3 + 1];
+        const float z = (*m_points)[i * 3 + 2];
         const float w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
         if (!(w > 0.0f)) continue;
         const float clipX = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
@@ -140,22 +140,22 @@ void NuminosumCanvas::renderFrame() {
     }
 }
 
-void NuminosumCanvas::setData(const std::vector<float> &points,
-                              const std::vector<float> &colors, int n)
+void NuminosumCanvas::setData(numinosum::Buffer points,
+                              numinosum::Buffer colors, int n)
 {
-    const size_t count = std::min({static_cast<size_t>(std::max(n, 0)), points.size() / 3, colors.size() / 3});
-    m_points.assign(points.begin(), points.begin() + count * 3);
+    const size_t count = std::min({static_cast<size_t>(std::max(n, 0)), points ? points->size() / 3 : size_t(0), colors ? colors->size() / 3 : size_t(0)});
+    m_points = points;
     m_colors.resize(count);
     if (count > 0) {
         double cx = 0.0, cy = 0.0, cz = 0.0;
         for (size_t i = 0; i < count; ++i) {
             const size_t component = i * 3;
-            cx += points[component];
-            cy += points[component + 1];
-            cz += points[component + 2];
-            m_colors[i] = qRgb(qRound(std::clamp(colors[component], 0.0f, 1.0f) * 255.0f),
-                               qRound(std::clamp(colors[component + 1], 0.0f, 1.0f) * 255.0f),
-                               qRound(std::clamp(colors[component + 2], 0.0f, 1.0f) * 255.0f));
+            cx += (*points)[component];
+            cy += (*points)[component + 1];
+            cz += (*points)[component + 2];
+            m_colors[i] = qRgb(qRound(std::clamp((*colors)[component], 0.0f, 1.0f) * 255.0f),
+                               qRound(std::clamp((*colors)[component + 1], 0.0f, 1.0f) * 255.0f),
+                               qRound(std::clamp((*colors)[component + 2], 0.0f, 1.0f) * 255.0f));
         }
         m_target = QVector3D(static_cast<float>(cx / count), static_cast<float>(cy / count),
                              static_cast<float>(cz / count));

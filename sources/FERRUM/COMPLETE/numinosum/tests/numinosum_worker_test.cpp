@@ -56,6 +56,8 @@ int main(int argc, char** argv)
     quint64 completedEpoch = 0;
     bool completedCancelled = true;
     int completedCount = 0;
+    numinosum::Buffer previousPoints, previousColors;
+    bool reused = false;
     QEventLoop completionLoop;
     QTimer completionTimeout;
     completionTimeout.setSingleShot(true);
@@ -63,8 +65,11 @@ int main(int argc, char** argv)
                      &completionLoop, &QEventLoop::quit);
     QObject::connect(&completed, &NuminosumWorker::resultReady,
                      &completionLoop,
-                     [&](quint64 epoch, std::vector<float>,
-                         std::vector<float>, int n, bool, bool cancelled) {
+                     [&](quint64 epoch, numinosum::Buffer points, numinosum::Buffer colors, int n, bool, bool cancelled) {
+        if (previousPoints && points && previousColors && colors)
+            reused = points == previousPoints && *colors != *previousColors;
+        previousPoints = points;
+        previousColors = colors;
         completedEpoch = epoch;
         completedCancelled = cancelled;
         completedCount = n;
@@ -82,6 +87,14 @@ int main(int argc, char** argv)
     check(!completedCancelled && completedCount > 0,
           "ordinary worker result was not publishable");
 
+    completed.configure(74, 1, 2000, 100, 10.0, 28.0, 8.0 / 3.0,
+                        numinosum::V_VISC, numinosum::COLOR_TIME);
+    completionTimeout.start(5000);
+    completed.start();
+    completionLoop.exec();
+    completed.wait();
+    check(reused && completedEpoch == 74, "recolour must reuse coordinates and replace colours");
+
     NuminosumWorker interrupted;
     bool interruptionReported = false;
     quint64 interruptedEpoch = 0;
@@ -95,8 +108,7 @@ int main(int argc, char** argv)
                      Qt::DirectConnection);
     QObject::connect(&interrupted, &NuminosumWorker::resultReady,
                      &interruptionLoop,
-                     [&](quint64 epoch, std::vector<float>,
-                         std::vector<float>, int n, bool, bool cancelled) {
+                     [&](quint64 epoch, numinosum::Buffer, numinosum::Buffer, int n, bool, bool cancelled) {
         interruptedEpoch = epoch;
         interruptionReported = cancelled && n == 0;
         interruptionLoop.quit();

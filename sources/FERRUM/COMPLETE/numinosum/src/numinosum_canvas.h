@@ -1,4 +1,5 @@
 #pragma once
+#include "numinosum_engine.h"
 /*
  * numinosum_canvas.h -- Raster point-cloud widget with orbit camera.
  *
@@ -23,8 +24,8 @@ public:
     explicit NuminosumCanvas(QWidget *parent = nullptr);
 
     /* Set the point cloud. Points and colors are interleaved XYZ and RGB triples. */
-    void setData(const std::vector<float> &points,
-                 const std::vector<float> &colors,
+    void setData(numinosum::Buffer points,
+                 numinosum::Buffer colors,
                  int n);
 
     void setCamDistance(float d);
@@ -50,7 +51,7 @@ private:
     void invalidateFrame();
     void renderFrame();
 
-    std::vector<float> m_points;
+    numinosum::Buffer m_points;
     std::vector<QRgb> m_colors;
     std::vector<float> m_depth;
     QImage m_frame;
