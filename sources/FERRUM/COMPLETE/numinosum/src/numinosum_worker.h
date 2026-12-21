@@ -1,7 +1,7 @@
 /*
  * numinosum_worker.h -- terminal, epoch-bound attractor computation.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #pragma once

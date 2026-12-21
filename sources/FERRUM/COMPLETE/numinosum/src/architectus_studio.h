@@ -1,12 +1,12 @@
 /*
- * ARCHITECTUS STUDIO -- Main application window for Numinosum.
+ * NUMINOSUM STUDIO -- Main application window for Numinosum.
  *
  * 3D strange-attractor explorer. 16 systems (Cosmopoiesis 3D + 15 ODEs).
  * Sidebar lets user pick system, tune 3 params (+ V-Tax for Cosmopoiesis),
  * pick color mode, adjust point size / iteration count. Renders into
  * NuminosumCanvas (OpenGL point cloud with orbit camera).
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #pragma once
@@ -26,6 +26,7 @@
 class ArchitectusStudio : public QMainWindow {
     Q_OBJECT
 public:
+    static constexpr const char *IDENTITY_LAT = "NUMINOSUM";
     explicit ArchitectusStudio(QWidget *parent = nullptr);
     ~ArchitectusStudio() override;
 
@@ -50,8 +51,6 @@ private slots:
     void toggleAutoRotate();
 
 private:
-    static constexpr const char *IDENTITY_LAT = "ARCHITECTUS";
-
     void buildSidebar(QVBoxLayout *lay, const QColor &c1);
     void applyPresetDefaults(int idx);
     void updateSliderLabels();

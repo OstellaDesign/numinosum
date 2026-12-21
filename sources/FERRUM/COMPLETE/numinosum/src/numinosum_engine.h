@@ -7,7 +7,7 @@
  * interleaved float32 (x0, y0, z0, x1, y1, z1, ...) ready for OpenGL VBO
  * upload. Color output is interleaved float32 (r, g, b, ...).
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #include <cstddef>

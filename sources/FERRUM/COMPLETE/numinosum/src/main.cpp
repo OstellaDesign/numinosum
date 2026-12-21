@@ -3,7 +3,7 @@
  * 3D strange-attractor explorer: 16 systems, RK4 integrator, raster
  * point-cloud renderer with orbit camera.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  * AUTHOR: Star Seeker
  */
 
@@ -28,7 +28,7 @@ public:
     NuminosumLauncher() : ArmisticeLauncher(
         "ARMISTICE // NUMINOSUM",
         "3D STRANGE ATTRACTOR EXPLORER v1.0",
-        "ARCHITECTUS",
+        ArchitectusStudio::IDENTITY_LAT,
         "[1] INITIALIZE SEQUENCE"
     ) {}
 

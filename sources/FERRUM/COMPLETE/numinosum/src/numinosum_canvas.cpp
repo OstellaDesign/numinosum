@@ -1,7 +1,7 @@
 /*
  * numinosum_canvas.cpp -- Raster point cloud and orbit camera.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #include "numinosum_canvas.h"

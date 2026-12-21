@@ -7,7 +7,7 @@
  * Orbit camera: left-drag rotates, right-drag pans, wheel zooms. Auto-rotate
  * when no mouse interaction.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #include <QImage>

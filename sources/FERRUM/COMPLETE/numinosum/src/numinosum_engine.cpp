@@ -1,7 +1,7 @@
 /*
  * numinosum_engine.cpp -- Attractor kernels + RK4 integrator + colors.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #include "numinosum_engine.h"

@@ -1,7 +1,7 @@
 /*
- * ARCHITECTUS STUDIO -- Full ARMISTICE chrome + 3D strange-attractor viz.
+ * NUMINOSUM STUDIO -- Full ARMISTICE chrome + 3D strange-attractor viz.
  *
- * ARMISTICE Protocol // ARCHITECTUS // NUMINOSUM
+ * ARMISTICE Protocol // NUMINOSUM
  */
 
 #include "armistice/armistice_dialog.h"
