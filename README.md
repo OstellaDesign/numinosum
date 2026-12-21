@@ -1,4 +1,4 @@
-<a href="https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/numinosum.md"><img src="https://raw.githubusercontent.com/OstellaDesign/OstellaDesign/main/assets/gradus/numinosum.png" width="72" height="72" alt="NUMINOSUM · The Numinous" align="right"></a>
+<a href="https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/numinosum.md"><img src="assets/numinosum.png" width="72" height="72" alt="Numinosum app icon" align="right"></a>
 
 # NUMINOSUM
 
