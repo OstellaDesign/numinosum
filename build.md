@@ -30,6 +30,16 @@ ctest --test-dir build/onefile --output-on-failure --no-tests=error
 
 The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. To check the native renderer, open Studio, let a system finish computing, orbit and zoom the point cloud, and export the canvas as a PNG. Open the PNG to verify the visible result.
 
+## Windows CI checks
+
+GitHub Actions builds with x64 MSVC and the shared Qt 6.8.3 SDK with Qt SVG
+and Qt Image Formats, then runs every registered CTest test. The static
+Qt 6.12.1 procedure above covers the one-file release profile.
+
+To match CI locally, point `$qt` at the shared SDK, use `build/ci` throughout,
+set `-DNUMINOSUM_STATIC=OFF` and omit `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`.
+Add `$qt/bin` to `PATH` before running `ctest`.
+
 ## Desktop fonts and testing
 
 The executable includes Inter, Cinzel Bold and JetBrains Mono Regular. Their SIL Open Font License notices are in [the font directory](sources/FERRUM/CORE/resources/fonts). The Windows icon is embedded in the executable. Keep `ARMISTICE_QA_HOOKS=OFF` for distribution. Local developers can enable it for automated captures and interaction tests.
