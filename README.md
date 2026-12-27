@@ -8,7 +8,7 @@ NUMINOSUM is a native Windows app for turning dynamical systems into sculptures 
 
 [See NUMINOSUM in use](https://ostella.design/applications/numinosum/)
 
-![The Aizawa attractor rendered as a luminous point cloud in AETHER](docs/images/numinosum-sculptura.png)
+![The Aizawa attractor rendered as a luminous point cloud in PLASMA](docs/images/numinosum-sculptura.png)
 
 ## Workspaces
 
@@ -29,7 +29,7 @@ Try changing a parameter in Equatio, then use Sculptura to choose a material. Do
 
 Save `numinosum.exe` in a writable folder and open it. Press **1** or choose **Open NUMINOSUM**. Use Windows x64 with a graphics driver that supports desktop OpenGL 3.3. Settings, logs and default exports live in `data` beside the executable.
 
-The portable download opens in **AETHER**, with the FERRITE LATTICE example selected. Choose **Aizawa** from the system menu to explore the orbit shown above. The equation editor and import tools also work with your own data.
+The portable download opens in **AETHER**, with the FERRITE LATTICE example selected. Choose **Aizawa** from the system menu and **PLASMA** in Sculptura to see the view shown above. The equation editor and import tools also work with your own data.
 
 Cinema can render PNG frames directly. To encode MP4, put an FFmpeg build with `libx264` on your PATH or place `ffmpeg.exe` next to `numinosum.exe`.
 
