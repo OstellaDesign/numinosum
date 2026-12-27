@@ -8,6 +8,7 @@
 #ifndef ARMISTICE_WIDGETS_H
 #define ARMISTICE_WIDGETS_H
 
+#include "armistice_filament.h"
 #include <QAbstractButton>
 #include <QWidget>
 #include <QLabel>
@@ -260,10 +261,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    struct SigilData {
-        QVector<QVector<QPointF>> rings;  // unit-disk normalized
-        QVector<QPointF> star;            // complement polygon
-    };
+    using SigilData = Filament::Geometry;
     SigilData computeSigil();
 
     QString m_identity;

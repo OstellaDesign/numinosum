@@ -45,9 +45,9 @@ static const std::vector<AttractorPreset> s_presets = {
     { "VdP Driven",      "mu",    "A",    "w",    2.0,     1.2,    0.63,   0.02,    0.0,   0.5,   0.0,   10.0, false, false },
     /* 4D hyperchaos projected into 3D -- Rossler's hyperchaotic system.
        State (x, y, z, w); we render (x, y, z) and let w drive internally. */
-    { "Rossler 4D",      "a",     "b",    "d",    0.25,    3.0,    0.05,   0.04,   -10.0, -6.0,   0.0,   30.0, false, false },
+    { "Rossler (3D approximation)",      "a",     "b",    "d",    0.25,    3.0,    0.05,   0.04,   -10.0, -6.0,   0.0,   30.0, false, false },
     /* Hyperchaotic Chen (Li 2005): (x, y, z, w) -> render (x, y, z). */
-    { "Hyper Chen",      "a",     "b",    "c",    35.0,    3.0,    12.0,   0.002,  -10.0,  0.0,  37.0,   60.0, false, false },
+    { "Hyper Chen (3D approximation)",      "a",     "b",    "c",    35.0,    3.0,    12.0,   0.002,  -10.0,  0.0,  37.0,   60.0, false, false },
     /* Mackey-Glass DDE (3D phase-space embedding via lag reconstruction). */
     { "Mackey-Glass",    "beta",  "gamma","tau",  2.0,     1.0,    2.0,    0.01,    1.2,   0.0,   0.0,    3.0, false, false },
 };
@@ -72,54 +72,71 @@ ParamRange paramRange(const std::string &label) {
 /* =========================================================================
  * Cosmopoiesis 3D discrete map
  * ========================================================================= */
-static inline void cosmo3dMap(double &x, double &y, double &z,
-                              double alpha, double mu, double eps, double V)
+State advance(const Equation& eq, const State& p, double alpha, double mu,
+              double epsilon, double viscosity)
 {
-    const double xn = std::sin(alpha * y) + mu * std::cos(alpha * x) + eps * std::sin(V * x * y);
-    const double yn = std::sin(alpha * z) - mu * std::cos(alpha * y) + eps * std::cos(V * y * z);
-    const double zn = std::sin(alpha * x) + mu * std::cos(alpha * z) + eps * std::sin(V * z * x);
-    x = xn; y = yn; z = zn;
+    State next{};
+    const int dim = eq.dimensions == 4 ? 4 : 3;
+    for (int i = 0; i < dim; ++i) {
+        const int mask = eq.row[i];
+        const double x = p[i], y = p[(i+1) % dim];
+        const double a = alpha + (i == 0 ? eq.spin : i == 1 ? -eq.spin : 0.);
+        const double b = (mask & 2 ? -mu : mu) + eq.anchor;
+        const double phase = viscosity*x*y;
+        next[i] = (mask & 1 ? -1. : 1.) * std::sin(a*y) + b*std::cos(a*x)
+                + (mask & 4 ? -epsilon : epsilon) *
+                  (mask & 8 ? std::cos(phase) : std::sin(phase));
+    }
+    return next;
 }
 
-Trajectory iterateCosmo3D(int nIter, int nWarmup,
-                          double x0, double y0, double z0,
+Trajectory iterateLab(const Equation& eq, int samples, int warmup, double alpha,
+                      double mu, double epsilon, double viscosity, const CancelFn& cancel)
+{
+    Trajectory t;
+    if(samples<1 || warmup<0 || eq.dimensions<2 || eq.dimensions>8) return t;
+    if(eq.model!=Ring || eq.word!="A" || eq.transform || eq.turn || eq.angles!=std::array<double,5>{})
+        return explore(eq,samples,warmup,alpha,mu,epsilon,viscosity,cancel);
+    if(eq.dimensions!=3 && eq.dimensions!=4) return t;
+    t.points.reserve(size_t(samples)*3);
+    t.vels.reserve(samples);
+    State p = eq.seed;
+    const double angle = eq.dimensions == 4 ? eq.projection * std::acos(-1.)/180. : 0.;
+    const double c = std::cos(angle), s = std::sin(angle);
+    for (int i = -warmup; i < samples; ++i) {
+        if ((i & 255) == 0 && cancel && cancel()) {
+            Trajectory stopped;
+            stopped.cancelled = true;
+            return stopped;
+        }
+        const State q = advance(eq,p,alpha,mu,epsilon,viscosity);
+        double speed2 = 0;
+        for (int j = 0; j < eq.dimensions; ++j) {
+            if (!std::isfinite(q[j]) || std::abs(q[j]) > 1e8) {
+                t.diverged = true;
+                return t;
+            }
+            speed2 += (q[j]-p[j])*(q[j]-p[j]);
+        }
+        if (i >= 0) {
+            t.points.push_back(float(c*q[0]+s*q[3]));
+            t.points.push_back(float(q[1]));
+            t.points.push_back(float(q[2]));
+            t.vels.push_back(float(std::sqrt(speed2)));
+        }
+        p = q;
+    }
+    t.n = samples;
+    return t;
+}
+
+Trajectory iterateCosmo3D(int nIter, int nWarmup, double x0, double y0, double z0,
                           double alpha, double mu, double eps, double vVisc,
                           const CancelFn& cancel)
 {
-    Trajectory t;
-    if (nIter < 1) return t;
-    double x = x0, y = y0, z = z0;
-    for (int i = 0; i < nWarmup; ++i) {
-        if ((i & 0xff) == 0 && cancel && cancel()) {
-            t.cancelled = true;
-            return t;
-        }
-        cosmo3dMap(x, y, z, alpha, mu, eps, vVisc);
-        if (x * x + y * y + z * z > 1e8) { x = x0; y = y0; z = z0; t.diverged = true; }
-    }
-    t.points.reserve(static_cast<size_t>(nIter) * 3);
-    t.vels.reserve(static_cast<size_t>(nIter));
-    for (int i = 0; i < nIter; ++i) {
-        if ((i & 0xff) == 0 && cancel && cancel()) {
-            t.cancelled = true;
-            t.points.clear();
-            t.vels.clear();
-            t.n = 0;
-            return t;
-        }
-        double px = x, py = y, pz = z;
-        cosmo3dMap(x, y, z, alpha, mu, eps, vVisc);
-        const double vx = x - px, vy = y - py, vz = z - pz;
-        const float v = static_cast<float>(std::sqrt(vx * vx + vy * vy + vz * vz));
-        if (x * x + y * y + z * z > 1e8) { x = x0; y = y0; z = z0; t.diverged = true; }
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) { t.diverged = true; continue; }
-        t.points.push_back(static_cast<float>(x));
-        t.points.push_back(static_cast<float>(y));
-        t.points.push_back(static_cast<float>(z));
-        t.vels.push_back(v);
-    }
-    t.n = static_cast<int>(t.vels.size());
-    return t;
+    Equation eq;
+    eq.seed = {x0,y0,z0,0.};
+    return iterateLab(eq,nIter,nWarmup,alpha,mu,eps,vVisc,cancel);
 }
 
 /* =========================================================================

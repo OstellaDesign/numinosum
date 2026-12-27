@@ -5,6 +5,8 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <cstdio>
+#include <cmath>
+#include <algorithm>
 
 namespace {
 
@@ -33,6 +35,40 @@ void cancellationCase(const char* name, Integrate&& integrate)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+
+    using namespace numinosum;
+    Equation eq;
+    State p{.27,-.31,.78,.47};
+    const double a=-2.55, m=.6, e=.1, v=V_VISC;
+    auto q=numinosum::advance(eq,p,a,m,e,v);
+    check(q[0]==std::sin(a*p[1])+m*std::cos(a*p[0])+e*std::sin(v*p[0]*p[1]) &&
+          q[1]==std::sin(a*p[2])-m*std::cos(a*p[1])+e*std::cos(v*p[1]*p[2]) &&
+          q[2]==std::sin(a*p[0])+m*std::cos(a*p[2])+e*std::sin(v*p[2]*p[0]),
+          "NUMINOSUM equation changed");
+    eq.row.fill(0);
+    auto diagonal=iterateLab(eq,300,0,a,m,e,v);
+    bool same=true;
+    for(int i=0;i<diagonal.n;++i)
+        same &= diagonal.points[3*i]==diagonal.points[3*i+1] &&
+                diagonal.points[3*i]==diagonal.points[3*i+2];
+    check(same && diagonal.n==300,"TRIQUETRA left its invariant diagonal");
+    eq.seed[2]+=1.e-12;
+    auto cloud=iterateLab(eq,300,0,a,m,e,v);
+    check(cloud.points!=diagonal.points,"Seed nudge was rounded away");
+    eq.dimensions=4;
+    eq.seed=p;
+    eq.projection=90;
+    auto first=iterateLab(eq,1,0,a,m,e,v);
+    auto four=numinosum::advance(eq,p,a,m,e,v);
+    check(std::abs(first.points[0]-four[3])<1.e-6 &&
+          std::abs(four[2]-q[2])>.01,"4D ring projection");
+    auto field=reconstruct(cloud.points,48);
+    check(field && field->density.size()==48*48*48 &&
+        *std::max_element(field->density.begin(),field->density.end())>.5f,
+        "missing density surface");
+    check(!reconstruct(cloud.points,48,[]{return true;}),"cancelled density field published");
+    check(!reconstruct({},48) && !reconstruct({1,2},48),"invalid sample buffer accepted");
+
 
     cancellationCase("Cosmopoiesis integration ignored cancellation",
         [](const numinosum::CancelFn& cancel) {
@@ -129,4 +165,3 @@ int main(int argc, char** argv)
         std::printf("numinosum_worker_tests: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
-

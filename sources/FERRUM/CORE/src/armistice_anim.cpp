@@ -5,6 +5,7 @@
 
 #include "armistice/armistice_anim.h"
 #include "armistice/armistice_motion.h"
+#include "armistice/armistice_chrome.h"
 #include <QPropertyAnimation>
 #include <QParallelAnimationGroup>
 #include <QEasingCurve>
@@ -16,6 +17,7 @@
 #include <QPointer>
 
 #ifdef Q_OS_WIN
+#include <qt_windows.h>
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
 #endif
@@ -246,6 +248,75 @@ static void armWatchdog(QMainWindow* win, const std::function<void()>& cleanup) 
     timer->start(MAXIMIZE_DURATION * 4);
 }
 
+bool fillsWorkArea(const QRect& rect) {
+    if (!rect.isValid() || rect.isEmpty()) return false;
+    const QScreen* screen = QGuiApplication::screenAt(rect.center());
+    if (!screen) return false;
+    const QRect area = screen->availableGeometry();
+    return rect.width() >= area.width() * 0.96 && rect.height() >= area.height() * 0.96;
+}
+
+static bool readsAsWindow(const QRect& rect) {
+    if (!rect.isValid() || rect.isEmpty()) return false;
+    if (!QGuiApplication::screenAt(rect.center())) return false;  // off every display
+    // Filling the work area both ways cannot be told apart from maximized.
+    return !fillsWorkArea(rect);
+}
+
+QRect trustedQtNormal(QMainWindow* win) {
+    QRect rect = win->normalGeometry();
+    if (!readsAsWindow(rect)) return {};
+    // Before the fleet kept its own record, a window that opens maximized fell back to
+    // its minimum size on the first restore, and that was saved as its normal rectangle.
+    if (windowOpensMaximized(win) && rect.size() == win->minimumSize()) return {};
+    const QRect area = QGuiApplication::screenAt(rect.center())->availableGeometry();
+    // A window first shown maximized leaves its preset rectangle pinned to the corner.
+    if (rect.topLeft() == area.topLeft()
+        && rect.width() > area.width() * 0.85 && rect.height() > area.height() * 0.85)
+        rect.moveCenter(area.center());
+    return rect;
+}
+
+QRect normalTarget(QMainWindow* win) {
+    QRect target = win->property("_pre_max_geo").toRect();
+    if (!readsAsWindow(target)) target = trustedQtNormal(win);
+    if (!readsAsWindow(target)) {
+        QScreen* screen = win->screen();
+        if (!screen) screen = QApplication::primaryScreen();
+        target = windowPresetRect(win, screen);
+    }
+    return target;
+}
+
+void leaveMaximized(QMainWindow* win) {
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == QLatin1String("windows")) {
+        const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+        // Qt follows the WM_SIZE this sends and then has nothing left to do.
+        if (hwnd && IsZoomed(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+#endif
+    win->showNormal();
+}
+
+void maximizeNow(QMainWindow* win) {
+    if (win->isMaximized()) return;
+    cancelInflight(win);
+    win->setProperty("_pre_max_geo", win->geometry());
+    win->showMaximized();
+}
+
+void restoreNow(QMainWindow* win) {
+    if (!win->isMaximized()) return;
+    cancelInflight(win);
+    QPointer<QMainWindow> guard(win);
+    const QRect target = normalTarget(win);
+    leaveMaximized(win);
+    if (!guard) return;
+    if (!target.isNull()) win->setGeometry(target);
+    win->setProperty("_pre_max_geo", QRect());
+}
+
 void maximize(QMainWindow* win) {
     // Gate on the AUTHORITATIVE window state, not the "_maximizing" flag.
     // The flag was a re-entrancy marker; if it ever failed to clear (an
@@ -316,21 +387,11 @@ void unmaximize(QMainWindow* win) {
     QPointer<QMainWindow> guard(win);
     win->setProperty("_unmaximizing", true);
 
-    // Resolve target geometry: saved property > Qt's normalGeometry > sensible default
-    QRect target = win->property("_pre_max_geo").toRect();
-    if (target.isNull() || target.isEmpty())
-        target = win->normalGeometry();
-    if (target.isNull() || target.isEmpty() || target == win->geometry()) {
-        // Last resort: center at 900x650 on current screen
-        QScreen* scr = win->screen();
-        if (!scr) scr = QApplication::primaryScreen();
-        QRect avail = scr->availableGeometry();
-        target = QRect(avail.x() + (avail.width() - 900) / 2,
-                       avail.y() + (avail.height() - 650) / 2, 900, 650);
-    }
+    // Fleet record > Qt's record when it reads as a window > the preset, centred.
+    const QRect target = normalTarget(win);
     if (Armistice::prefersReducedMotion()) {
         win->setProperty("_unmaximizing", false);
-        win->showNormal();
+        leaveMaximized(win);
         if (!isCurrent(guard, epoch)) return;
         if (!target.isNull()) win->setGeometry(target);
         if (!isCurrent(guard, epoch)) return;
@@ -353,7 +414,7 @@ void unmaximize(QMainWindow* win) {
     QApplication::processEvents();
     if (!isCurrent(guard, epoch) || !phantom) return;
 
-    win->showNormal();
+    leaveMaximized(win);
     if (!isCurrent(guard, epoch) || !phantom) return;
     if (!target.isNull())
         win->setGeometry(target);

@@ -439,7 +439,7 @@ ArmisticeTitleBar::ArmisticeTitleBar(QMainWindow* parent, const QString& title,
     // Identity colors -- resolve from the actual identityLat passed in, not
     // hardcoded to FULMEN/VISCERA. The previous hardcode meant every fleet
     // app's title-bar buttons got INTERPRES cobalt regardless of identity.
-    auto idColors = Armistice::identityColors(identityLat);
+    auto idColors = Armistice::studioColors(title, identityLat);
     // Flat mode washes out the GRADUS identity: the cosmo glyph, the title-bar
     // buttons' patina, and their derived hover/press all read from m_c1, so
     // pinning it to ARGENT here monochromes the whole bar in one place.
@@ -532,8 +532,8 @@ ArmisticeTitleBar::ArmisticeTitleBar(QMainWindow* parent, const QString& title,
     if (actions != Actions::CustomMaximize) {
         connect(this, &ArmisticeTitleBar::maximizeClicked, parent, [parent, actions] {
             if (actions == Actions::DirectMaximize) {
-                if (parent->isMaximized()) parent->showNormal();
-                else parent->showMaximized();
+                if (parent->isMaximized()) ArmisticeAnim::restoreNow(parent);
+                else ArmisticeAnim::maximizeNow(parent);
             } else if (parent->isMaximized()) {
                 ArmisticeAnim::unmaximize(parent);
             } else {
@@ -592,9 +592,9 @@ bool ArmisticeTitleBar::eventFilter(QObject* obj, QEvent* event) {
             if (m_window->isMaximized()) {
                 QRect saved = m_window->property("_pre_max_geo").toRect();
                 if (saved.isNull() || saved.isEmpty()) {
-                    // The old state had the normal geometry — but it's already gone.
-                    // Use normalGeometry() which Qt tracks internally.
-                    QRect normal = m_window->normalGeometry();
+                    // The old state had the normal geometry, but it's already gone.
+                    // Take Qt's record only when it reads as a window.
+                    QRect normal = ArmisticeAnim::trustedQtNormal(m_window);
                     if (!normal.isNull() && !normal.isEmpty())
                         m_window->setProperty("_pre_max_geo", normal);
                 }
@@ -1102,8 +1102,7 @@ void ArmisticeTitleBar::mousePressEvent(QMouseEvent* event) {
                 0.0, qreal(cursor.y - rect.top) / titleHeight, 1.0);
         }
 #endif
-        const QRect normal = m_window->normalGeometry();
-        m_restoreDragSize = normal.isEmpty() ? m_window->size() : normal.size();
+        m_restoreDragSize = ArmisticeAnim::normalTarget(m_window).size();
     } else {
         captureDragAnchors(m_dragPos);
     }
@@ -1141,7 +1140,9 @@ void ArmisticeTitleBar::mouseMoveEvent(QMouseEvent* event) {
                bounded event-loop tick for Qt to publish the real normal RECT. */
             m_restoreOnDrag = false;
             m_restorePending = true;
-            m_window->showNormal();
+            ArmisticeAnim::leaveMaximized(m_window);
+            if (m_restoreDragSize.isValid() && !m_restoreDragSize.isEmpty())
+                m_window->resize(m_restoreDragSize);
             syncMaximizeButton();
             const int epoch = m_dragEpoch;
             QTimer::singleShot(0, this, [this, epoch]() {
@@ -1321,57 +1322,53 @@ const char* nameFor(Variant v) {
     return "?";
 }
 
-// Canonical identity -> wood mapping. Grouped by identity character;
-// roughly 8 identities per wood, with MESQUITE getting 6 (fire-class is
-// the smallest natural cluster). Missing identities fall through to
-// EBONY so a new GRADUS entry still renders something sensible.
+// Canonical identity -> wood mapping. Unknown names fall back to EBONY.
 static const QMap<QString, Variant>& identityMap() {
     static const QMap<QString, Variant> M = {
         // EBONY -- occult / void / abyssal
         {"ABYSSUS", EBONY},  {"PROFUNDUM", EBONY}, {"NIHIL", EBONY},
         {"OBSCURANS", EBONY},{"SILENTIUM", EBONY}, {"ENTROPIA", EBONY},
-        {"DEMENTIA", EBONY}, {"AETERNUS", EBONY},
+        {"AETERNUS", EBONY}, {"STANNUM", EBONY}, {"CUPRUM", EBONY},
         // WALNUT -- scholars / keepers / record-holders
         {"INTERPRES", WALNUT}, {"CURATOR", WALNUT},  {"TABULA", WALNUT},
         {"CUSTOS", WALNUT},    {"LUCERNA", WALNUT},  {"JUDEX", WALNUT},
         {"PRAEFECTUS", WALNUT},{"MOTOR PRIMUS", WALNUT},
         // OAK -- earth-rooted primal powers
         {"REFORMATOR", OAK}, {"RETICULUM", OAK},  {"VIRIDITAS", OAK},
-        {"FERITAS", OAK},    {"TERRA USTA", OAK}, {"PLUMBUM", OAK},
+        {"FERITAS", OAK},    {"TERRA USTA", OAK},
         {"FERRUM", OAK},     {"DRACO", OAK},
         // MAHOGANY -- ceremonial / covenantal / heart-blood
         {"AEGIS", MAHOGANY},   {"DEVOTUS", MAHOGANY},    {"CORDIS", MAHOGANY},
-        {"ANGOR", MAHOGANY},   {"VICTIMA", MAHOGANY},    {"ILLUMINATOR", MAHOGANY},
+        {"VICTIMA", MAHOGANY},    {"ILLUMINATOR", MAHOGANY},
         {"IDOLUM", MAHOGANY},  {"EXCRESCENTIA", MAHOGANY},
         // SANDALWOOD -- alchemical transformation
         {"ALCHYMISTA", SANDALWOOD}, {"CALCINATOR", SANDALWOOD},
         {"CHRYSOPOEIA", SANDALWOOD},{"AURIFEX", SANDALWOOD},
         {"SOLUTOR", SANDALWOOD},    {"NOVATOR", SANDALWOOD},
-        {"REGNATOR", SANDALWOOD},   {"CALX", SANDALWOOD},
+        {"REGNATOR", SANDALWOOD},
         // ASH -- argent silver / clinical / cool
         {"PRISMA", ASH},     {"MERCURIUS", ASH},  {"PALLOR", ASH},
-        {"ARGENTUM", ASH},   {"DISSOCIATIO", ASH},{"DISRUPTIO", ASH},
+        {"ARGENTUM", ASH},   {"DISSOCIATIO", ASH},
         {"INERTIA", ASH},    {"SUBMERSIO", ASH},
         // ROSEWOOD -- esoteric / mystic / purple-shadow
         {"MYSTICUS", ROSEWOOD},   {"NUMINOSUM", ROSEWOOD},
         {"PROVOCATOR", ROSEWOOD}, {"ARCHITECTUS", ROSEWOOD},
         {"SIMULACRUM", ROSEWOOD}, {"CORROSIO", ROSEWOOD},
-        {"PARASITUS", ROSEWOOD},  {"DELETOR", ROSEWOOD},
+        {"DELETOR", ROSEWOOD},
         // MAPLE -- luminous / lumen-class / radiant
         {"AURORA", MAPLE},     {"SOLARIS", MAPLE},   {"PHOSPHOR", MAPLE},
         {"CREPUSCULUM", MAPLE},{"ECLIPSIS", MAPLE},  {"GELATIO", MAPLE},
-        {"EFFLUXIO", MAPLE},   {"SCORIA", MAPLE},
         // MESQUITE -- fire / combustion / desert destruction
         {"PHOENIX", MESQUITE},   {"COMBUSTUS", MESQUITE},
-        {"CATALYSIS", MESQUITE}, {"FUSIO CRITICA", MESQUITE},
-        {"VASTATOR", MESQUITE},  {"PUTREDO", MESQUITE},
+        {"CATALYSIS", MESQUITE},
+        {"VASTATOR", MESQUITE},
     };
     return M;
 }
 
 Variant variantForIdentity(const QString& identityLat) {
     const auto& M = identityMap();
-    auto it = M.constFind(identityLat.toUpper());
+    auto it = M.constFind(identityLat.trimmed().toUpper());
     return it != M.constEnd() ? it.value() : EBONY;
 }
 
@@ -1553,8 +1550,25 @@ ArmisticeSidebar::ArmisticeSidebar(const QString& identityLat, int width,
     updateAccent(c1);
 }
 
+void ArmisticeSidebar::setGlow(const QColor& accent, const QColor& second, double strength) {
+    m_glowSecond = second;
+    m_glowStrength = qBound(0., strength, 1.);
+    updateAccent(accent);
+}
+
 void ArmisticeSidebar::updateAccent(const QColor& accent) {
     m_accent = accent;
+    if (m_glowStrength > 0. && !Armistice::prefersHighContrast()) {
+        const QColor base("#07060a");
+        setStyleSheet(QStringLiteral(
+            "ArmisticeSidebar {background:qradialgradient(cx:.5,cy:.08,radius:.53,fx:.5,fy:.08,"
+            "stop:0 %1,stop:.45 %2,stop:.90 #07060a,stop:1 #07060a);"
+            "border:none;border-right:1px solid %3;}")
+            .arg(Armistice::toHex(Armistice::blend(base, accent, m_glowStrength)),
+                 Armistice::toHex(Armistice::blend(base, m_glowSecond, .04)),
+                 Armistice::toHex(Armistice::blend(base, accent, .35))));
+        return;
+    }
     // Opaque, slightly darker than BG_VOID so the sidebar reads as a
     // recessed panel. Previous rgba(14,11,14,0.6) blended to roughly
     // RGB(10,8,10) over the void, which looked washed-out against the
@@ -1706,6 +1720,7 @@ static void applyRoundedCorners(QWidget* window) {
 #endif
 
 static constexpr auto maximizeOnFirstLaunch = "_armistice_maximize_on_first_launch";
+static constexpr auto windowPresetProperty = "_armistice_window_preset";
 
 static QScreen* startupScreen(QMainWindow* window = nullptr) {
     // Follow a visible bloom when it opens its studio.
@@ -1798,10 +1813,12 @@ public:
                     m_startupPlaced = true;
                     if (!window->parentWidget() && usesDesktopPlacement(window)
                         && !ArmisticeGeometry::restore(window)) {
-                        if (qEnvironmentVariableIsEmpty("ARMISTICE_WINDOW_SCREEN"))
-                            armisticePlaceStartupWindow(window);
-                        if (window->property(maximizeOnFirstLaunch).toBool() && !window->isFullScreen())
+                        armisticePlaceStartupWindow(window);
+                        if (window->property(maximizeOnFirstLaunch).toBool() && !window->isFullScreen()) {
+                            // Qt keeps no usable normal rectangle for a window first shown maximized.
+                            window->setProperty("_pre_max_geo", window->geometry());
                             window->setWindowState(window->windowState() | Qt::WindowMaximized);
+                        }
                     }
                 }
                 placeOnRequestedScreen(window);
@@ -2069,7 +2086,6 @@ void armisticeFramelessSetup(QMainWindow* window, WindowKeys keys) {
         });
     }
 #endif
-
 }
 
 void positionGrips(QMainWindow* window, const QVector<EdgeGrip*>& grips) {
@@ -2116,8 +2132,7 @@ static QRect availableScreenGeometry() {
     return QRect(0, 0, 1920, 1080);
 }
 
-QSize suggestedWindowSize(WindowPreset preset) {
-    const QRect s = availableScreenGeometry();
+static QSize presetSize(WindowPreset preset, const QRect& s) {
     const int sw = s.width(), sh = s.height();
     auto fromPct = [&](double pct, int minW, int minH) {
         return QSize(std::max(minW, int(sw * pct)),
@@ -2137,10 +2152,29 @@ QSize suggestedWindowSize(WindowPreset preset) {
     return QSize(1200, 800);
 }
 
+QSize suggestedWindowSize(WindowPreset preset) {
+    return presetSize(preset, availableScreenGeometry());
+}
+
+QRect windowPresetRect(const QMainWindow* window, const QScreen* screen) {
+    const QRect area = screen ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+    const int stored = window ? window->property(windowPresetProperty).toInt() : 0;
+    QSize size = stored > 0 ? presetSize(WindowPreset(stored - 1), area) : QSize(900, 650);
+    if (window) size = size.expandedTo(window->minimumSize());
+    size = size.boundedTo(area.size());
+    return QRect(QPoint(area.x() + (area.width() - size.width()) / 2,
+                        area.y() + (area.height() - size.height()) / 2), size);
+}
+
+bool windowOpensMaximized(const QMainWindow* window) {
+    return window && window->property(maximizeOnFirstLaunch).toBool();
+}
+
 void applyWindowPreset(QMainWindow* window, WindowPreset preset) {
     if (!window) return;
 
     window->resize(suggestedWindowSize(preset));
+    window->setProperty(windowPresetProperty, int(preset) + 1);
     window->setProperty(maximizeOnFirstLaunch, preset == WindowPreset::Hub || preset == WindowPreset::Canvas);
 
     /* Safety floor — user can still shrink, but sidebar+content stays

@@ -94,8 +94,11 @@ struct Expansion {
 int luminance(const QColor& c);
 QColor blend(const QColor& a, const QColor& b, double t);
 QString toHex(const QColor& c);
+// Icon-derived accents for the shelf and gallery. GRADUS remains unchanged.
+QPair<QColor, QColor> studioColors(const QString& appName, const QString& identityLat);
 void loadBundledFonts();   // register qrc-embedded Inter weights; call once at startup
 double relativeLuminance(const QColor& c);
+double contrastRatio(const QColor& a, const QColor& b);
 QString ensureContrast(const QColor& fg, const QColor& bg, double minRatio = 3.0);
 bool prefersHighContrast();  // live Windows High Contrast/system-palette query
 
@@ -185,7 +188,7 @@ const char* tensorSvg();
 QIcon tensorIcon(const QColor& color);
 
 // Named desktop icon: explicit ARMISTICE_ICON, executable basename, argentum.
-// Call after QApplication construction; an optional window gets the same icon.
+// applyApplicationIcon also falls back to the executable resource on Windows.
 QString applicationIconPath();
 void applyApplicationIcon(QWidget* window = nullptr);
 
@@ -198,10 +201,16 @@ QString scrollBarCss();    /* living wood scrollbar -- all apps */
  * Cached deterministic texture, restrained identity edge, one-pixel states. */
 QString buttonCss(const QColor& accent, const QString& selector = "QPushButton");
 
-/* The canonical fleet QSlider stylesheet — one polished accent-tinted slider
- * for every app (4px rounded groove, 14px dark-core handle with a 2px accent
- * ring, sheened filled track). Apps must use this instead of hand-rolling
- * QSlider::* CSS so the fleet's sliders stay consistent. accent = identity. */
+// Shared paint roles for ordinary and signed sliders.
+namespace SliderInk {
+    inline constexpr const char* rail = "#6a6470";
+    inline constexpr const char* grip = "#d9ddd9";
+    inline constexpr const char* edge = "#25222a";
+    inline constexpr const char* hover = "#edf1ee";
+    inline constexpr const char* pressed = "#aab9af";
+}
+
+/* A thin track, neutral grip, and accent fill. High Contrast uses native controls. */
 QString sliderCss(const QColor& accent);
 
 enum class LabelRole { Body, MonoStat, Caption };

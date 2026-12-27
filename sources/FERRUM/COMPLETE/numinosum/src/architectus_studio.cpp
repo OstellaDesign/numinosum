@@ -1,634 +1,632 @@
-/*
- * NUMINOSUM STUDIO -- Full ARMISTICE chrome + 3D strange-attractor viz.
- *
- * ARMISTICE Protocol // NUMINOSUM
- */
-
-#include "armistice/armistice_dialog.h"
-#include "armistice/armistice_ui_state.h"
-#include "armistice/armistice_png.h"
-#include "armistice/armistice_export_notice.h"
-#include "architectus_studio.h"
-#include "armistice/armistice_paths.h"
-
-#include "armistice/armistice_anim.h"
-#include "armistice/armistice_bootstrap.h"   /* identityColors */
-#include "armistice/armistice_chrome.h"
+#include "studio_tools.h"
+#include "armistice/armistice_bootstrap.h"
+#include "armistice/armistice_studio_style.h"
 #include "armistice/armistice_theme.h"
-#include "armistice/armistice_toast.h"       /* ArmisticeGeometry */
-#include "armistice/armistice_widgets.h"
-
+#include "armistice/armistice_toast.h"
+#include "armistice/entity_variants.h"
+extern "C" {
+#include "core/forge_common.h"
+}
 #include <QApplication>
 #include <QCloseEvent>
-#include <QDateTime>
+#include <QCompleter>
 #include <QDir>
 #include <QFileDialog>
-#include <QFrame>
-#include <QHBoxLayout>
-#include <QImage>
+#include <QGridLayout>
 #include <QKeyEvent>
+#include <QPainter>
+#include <QRandomGenerator>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
-#include <string>
 
-using Armistice::Palette;
-using Armistice::toHex;
-using Armistice::ArmisticeDropdown;
-using Armistice::ArmisticeIdentityHeader;
 using Armistice::ArmisticeSectionLabel;
-using Armistice::ArmisticeSigil;
-
-static inline int valToPos(double v, double lo, double hi) {
-    const double span = std::max(1e-9, hi - lo);
-    return std::clamp(static_cast<int>((v - lo) / span * 1000.0 + 0.5), 0, 1000);
-}
-static inline double posToVal(int p, double lo, double hi) {
-    return lo + (p / 1000.0) * (hi - lo);
-}
-
-/* =========================================================================
- * ArchitectusStudio
- * ========================================================================= */
-
-ArchitectusStudio::ArchitectusStudio(QWidget *parent)
-    : QMainWindow(parent)
-{
-    setWindowTitle("NUMINOSUM // 3D Strange Attractors");
-    applyWindowPreset(this, WindowPreset::Canvas);
-    armisticeFramelessSetup(this, WindowKey::CloseX | WindowKey::Maximize);
-    setStatusBar(nullptr);
-    setAttribute(Qt::WA_TranslucentBackground, false);
-    /* QA-swarm fix: delete the studio (and its GL context + worker) on close
-       instead of leaking a full compute window per launch. The destructor /
-       closeEvent above joins the worker thread first, so this is safe. */
-    setAttribute(Qt::WA_DeleteOnClose, true);
-
-    QWidget *container = new QWidget;
-    setCentralWidget(container);
-    QVBoxLayout *rootLayout = new QVBoxLayout(container);
-    rootLayout->setContentsMargins(0, 0, 0, 0);
-    rootLayout->setSpacing(0);
-
-    m_titleBar = new ArmisticeTitleBar(this, "NUMINOSUM", IDENTITY_LAT);
-    rootLayout->addWidget(m_titleBar);
-
-
-    QWidget *content = new QWidget;
-    QHBoxLayout *contentLayout = new QHBoxLayout(content);
-    contentLayout->setContentsMargins(0, 0, 0, 0);
-    contentLayout->setSpacing(0);
-    rootLayout->addWidget(content, 1);
-
-    const auto [identityC1, identityC2] = Armistice::identityColors(IDENTITY_LAT);
-
-    m_sidebar = new ArmisticeSidebar(IDENTITY_LAT);
-    if (!Armistice::prefersHighContrast()) {
-        const QColor rail(0x07, 0x06, 0x0a);
-        m_sidebar->setStyleSheet(QStringLiteral(
-            "ArmisticeSidebar {background:qradialgradient(cx:0.50,cy:0.08,radius:0.52,"
-            "fx:0.50,fy:0.08,stop:0 %1,stop:0.43 %2,stop:0.90 %3,stop:1 %3);"
-            "border:none; border-right:1px solid %4;}")
-            .arg(toHex(Armistice::blend(rail, identityC1, 0.15)),
-                 toHex(Armistice::blend(rail, identityC2, 0.035)), toHex(rail),
-                 toHex(Armistice::blend(rail, identityC1, 0.35))));
+QIcon materialIcon(int);
+namespace {
+const QStringList motions={"Orbit","Fly","Descent","Witness"};
+class SeedPad : public QWidget {
+public:
+    numinosum::Equation& eq;
+    std::function<void()> onMove;
+    SeedPad(numinosum::Equation& e):eq(e) {
+        setFixedHeight(92);
+        setCursor(Qt::CrossCursor);
+        setToolTip("Drag the seed in the x–y plane. Enter precise values below.");
     }
-    auto *sideLayout = m_sidebar->contentLayout();
-    contentLayout->addWidget(m_sidebar);
-
-    m_canvas = new NuminosumCanvas;
-    m_canvas->setToolTip("Drag to orbit, right-drag to pan, and scroll to zoom. Space toggles rotation; R resets the view.");
-    contentLayout->addWidget(m_canvas, 1);
-
-    container->setStyleSheet(QString("background-color: %1;").arg(toHex(Palette::STYGIAN)));
-
-    buildSidebar(sideLayout, identityC1);
-
-    m_worker = new NuminosumWorker(this);
-    connect(m_worker, &NuminosumWorker::resultReady,
-            this, &ArchitectusStudio::onWorkerFinished);
-
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(180);
-    connect(&m_debounce, &QTimer::timeout, this, &ArchitectusStudio::recompute);
-
-    /* Initialize with preset 0 (Cosmopoiesis 3D) and render once. */
-    applyPresetDefaults(0);
-    ArmisticeGeometry::restore(this);
-    QTimer::singleShot(60, this, [this]() { scheduleRecompute(0); });
-
-    /* CINEMATIC self-play seam (OBSCURA showcase harness): when launched with
-       ARMISTICE_CINEMATIC set, auto-tour a curated set of attractor systems on a
-       timer while the canvas keeps auto-rotating -- a hands-free demo reel to
-       screen-record into a GIF. Gated on the env var, so default behaviour is
-       byte-for-byte unchanged. Driven via setCurrentIndex so the sidebar, params
-       and recompute all follow the exact path a click would take. */
-    if (qEnvironmentVariableIsSet("ARMISTICE_CINEMATIC")) {
-        /* Boot straight to an HD window at the origin so a recorder captures
-           true 1080p with no mid-take resize (fits any >= 1080p monitor). */
-        move(0, 0);
-        resize(1920, 1080);
-        if (m_canvas) m_canvas->setAutoRotate(true);
-        int *step = new int(0);   // app-lifetime; the tour loops forever
-        QTimer *cine = new QTimer(this);
-        connect(cine, &QTimer::timeout, this, [this, step]() {
-            static const int tour[] = {0, 1, 6, 2};  // Cosmopoiesis, Lorenz, Aizawa, Rossler
-            static const int N = int(sizeof(tour) / sizeof(tour[0]));
-            *step = (*step + 1) % N;
-            if (m_systemCombo) m_systemCombo->setCurrentIndex(tour[*step]);
-        });
-        /* Hold the hero (Cosmopoiesis) long enough that a recorder reliably
-           opens on it, then advance every 3s once each system has settled. */
-        QTimer::singleShot(8000, this, [cine]() { cine->start(3000); });
-    }
-}
-
-ArchitectusStudio::~ArchitectusStudio() {
-    /* QA-swarm fix: join the compute thread before the parent chain tears
-       m_worker down -- otherwise ~QThread on a still-running thread aborts
-       via std::terminate ("QThread: Destroyed while thread is still running").
-       Disconnect first so a late finished() emit can't reach a half-dead
-       owner, then ask the integration loop to bail and wait for it. */
-    if (m_worker) {
-        disconnect(m_worker, nullptr, this, nullptr);
-        m_worker->requestInterruption();
-        m_worker->quit();
-        m_worker->wait();
-    }
-}
-
-void ArchitectusStudio::closeEvent(QCloseEvent *event) {
-    /* QA-swarm fix: drain the worker on close too, so a close-during-compute
-       (e.g. once WA_DeleteOnClose deletes the studio) joins the thread before
-       teardown rather than destroying a running QThread. */
-    if (m_worker && m_worker->isRunning()) {
-        m_worker->requestInterruption();
-        m_worker->quit();
-        m_worker->wait();
-    }
-    QMainWindow::closeEvent(event);
-}
-
-void ArchitectusStudio::resizeEvent(QResizeEvent *event) {
-    QMainWindow::resizeEvent(event);
-    if (m_sidebar) {
-        auto *rail = m_sidebar->contentLayout();
-        const int spacing = height() < 780 ? 5 : 10;
-        if (rail->spacing() != spacing) rail->setSpacing(spacing);
-    }
-}
-
-/* =========================================================================
- * Sidebar
- * ========================================================================= */
-
-void ArchitectusStudio::buildSidebar(QVBoxLayout *lay, const QColor &c1) {
-    lay->setSpacing(10);
-    /* Centered identity sigil */
-    lay->addWidget(new Armistice::ArmisticeIdentityHeader("NUMINOSUM", IDENTITY_LAT));
-
-    /* System dropdown */
-    lay->addWidget(new ArmisticeSectionLabel("SYSTEM"));
-    m_systemCombo = new ArmisticeDropdown;
-    m_systemCombo->updateAccent(c1);
-    QStringList names;
-    for (const auto &p : numinosum::presets()) names << p.name;
-    m_systemCombo->addItems(names);
-    m_systemCombo->setMinimumHeight(34);
-    m_systemCombo->setAccessibleName("Attractor system");
-    connect(m_systemCombo, &ArmisticeDropdown::currentTextChanged,
-            this, [this](const QString &name) {
-                const auto &presets = numinosum::presets();
-                for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
-                    if (name == presets[i].name) { onSystemChanged(i); break; }
-                }
-            });
-    lay->addWidget(m_systemCombo);
-    lay->addSpacing(4);
-
-    /* Slider/label CSS */
-    constexpr int keyWidth = 60;
-    constexpr int valueWidth = 70;
-    const bool highContrast = Armistice::prefersHighContrast();
-    const QColor secondary = Armistice::identityColors(IDENTITY_LAT).second;
-    const QString focus = Armistice::ensureContrast(secondary, Palette::SERAPH, 3.0);
-    const QString sliderCss = Armistice::sliderCss(c1);
-    const QString keyCss = QString(
-        "font-family: 'Inter'; font-size: 11px; font-weight: 700;"
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(toHex(Palette::ASPHODEL));
-    const QString valueCss = QString(
-        "font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 12px;"
-        "color: %1; background: transparent;"
-    ).arg(toHex(Palette::PRUINA));
-
-    QVBoxLayout *rowTarget = lay;
-    auto addSliderRow = [&](QLabel *&keyLabel, QSlider *&slider, QLabel *&valLabel,
-                            const QString &keyText, int initPos,
-                            const QString &initVal) -> QWidget * {
-        keyLabel = new QLabel(keyText);
-        keyLabel->setMinimumWidth(keyWidth);
-        keyLabel->setStyleSheet(keyCss);
-        slider = new QSlider(Qt::Horizontal);
-        slider->setRange(0, 1000);
-        slider->setValue(initPos);
-        slider->setStyleSheet(sliderCss);
-        valLabel = new QLabel(initVal);
-        valLabel->setStyleSheet(valueCss);
-        auto *row = Armistice::SliderRow::readout(slider, valLabel, valueWidth, keyLabel, true);
-        rowTarget->addWidget(row);
-        return row;
-    };
-
-    lay->addWidget(new ArmisticeSectionLabel("PARAMETERS"));
-    m_p0Row = addSliderRow(m_p0Key, m_p0Slider, m_p0Val, "", 500, "");
-    m_p1Row = addSliderRow(m_p1Key, m_p1Slider, m_p1Val, "", 500, "");
-    m_p2Row = addSliderRow(m_p2Key, m_p2Slider, m_p2Val, "", 500, "");
-    const int viscosityDefault = valToPos(numinosum::V_VISC_LEGACY, 0.0, 1.0);
-    m_vRow = addSliderRow(m_vKey, m_vSlider, m_vVal, "V-Tax", viscosityDefault,
-                         QString::number(numinosum::V_VISC_LEGACY, 'f', 3));
-    m_vSlider->setToolTip(tr("Viscosity coupling. Operational default is %1.")
-                              .arg(numinosum::V_VISC_LEGACY, 0, 'f', 3));
-    connect(m_p0Slider, &QSlider::valueChanged, this, [this](int) { onParamChanged(); });
-    connect(m_p1Slider, &QSlider::valueChanged, this, [this](int) { onParamChanged(); });
-    connect(m_p2Slider, &QSlider::valueChanged, this, [this](int) { onParamChanged(); });
-    connect(m_vSlider,  &QSlider::valueChanged,
-            this, &ArchitectusStudio::onViscositySliderChanged);
-    Armistice::enhanceSlider(m_p0Slider, 500);
-    Armistice::enhanceSlider(m_p1Slider, 500);
-    Armistice::enhanceSlider(m_p2Slider, 500);
-    Armistice::enhanceSlider(m_vSlider, viscosityDefault);
-
-    /* Rendering appearance is independent of the system's coordinates. */
-    auto *appearanceBody = new QWidget;
-    auto *appearanceLayout = new QVBoxLayout(appearanceBody);
-    appearanceLayout->setContentsMargins(0, 0, 0, 0);
-    appearanceLayout->setSpacing(10);
-    rowTarget = appearanceLayout;
-    appearanceLayout->addWidget(new ArmisticeSectionLabel("COLOR"));
-    {
-        QWidget *row = new QWidget;
-        row->setStyleSheet("background: transparent;");
-        auto *rl = new QHBoxLayout(row);
-        rl->setContentsMargins(0, 0, 0, 0);
-        rl->setSpacing(8);
-        m_colorVel  = new QPushButton("Velocity");
-        m_colorTime = new QPushButton("Time");
-        m_colorCrd  = new QPushButton("Position");
-        /* Canonical selector chip — matches Asterion's MODE/PILLAR styling. */
-        for (QPushButton *b : { m_colorVel, m_colorTime, m_colorCrd }) {
-            b->setCheckable(true);
-            b->setCursor(Qt::PointingHandCursor);
-            b->setMinimumHeight(32);
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(),Armistice::Palette::SERAPH);
+        for(int i=1;i<12;i++){
+            p.setPen(i==6?Armistice::Palette::OBOLUS:Armistice::Palette::EIGENGRAU);
+            p.drawLine(width()*i/12,0,width()*i/12,height());
+            p.drawLine(0,height()*i/12,width(),height()*i/12);
         }
-        m_colorVel->setChecked(true);
-        connect(m_colorVel,  &QPushButton::clicked, this, [this]() { onColorModeChanged(0); });
-        connect(m_colorTime, &QPushButton::clicked, this, [this]() { onColorModeChanged(1); });
-        connect(m_colorCrd,  &QPushButton::clicked, this, [this]() { onColorModeChanged(2); });
-        rl->addWidget(m_colorVel, 1);
-        rl->addWidget(m_colorTime, 1);
-        rl->addWidget(m_colorCrd, 1);
-        appearanceLayout->addWidget(row);
+        QPointF pos(width()*(.5+eq.seed[0]/6),height()*(.5-eq.seed[1]/6));
+        p.setPen(QPen(Armistice::Palette::EIGENGRAU,1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(rect().adjusted(0,0,-1,-1));
+        p.setFont(tone::monoFont(11));
+        p.setPen(Armistice::Palette::CINIS);
+        p.drawText(8,16,"+y");
+        p.drawText(width()-26,height()-8,"+x");
+        p.setPen(Qt::NoPen);
+        p.setBrush(Armistice::Palette::LUMEN);
+        p.drawEllipse(pos,4,4);
     }
-
-    /* Point size + iterations */
-    appearanceLayout->addWidget(new ArmisticeSectionLabel("POINT SIZE"));
-    {
-        QLabel *key;
-        const int defaultSize = valToPos(1.6, 0.5, 7.0);
-        addSliderRow(key, m_pointSlider, m_pointVal, "Size", defaultSize, "1.6");
-        connect(m_pointSlider, &QSlider::valueChanged, this, &ArchitectusStudio::onPointSizeChanged);
-        Armistice::enhanceSlider(m_pointSlider, defaultSize);
+    void moveSeed(QMouseEvent* e) {
+        eq.seed[0]=std::clamp(6*e->position().x()/width()-3.,-3.,3.);
+        eq.seed[1]=std::clamp(3.-6*e->position().y()/height(),-3.,3.);
+        onMove();
+        update();
     }
-    rowTarget = lay;
-    lay->addWidget(new ArmisticeSectionLabel("SAMPLING"));
-    {
-        QLabel *key;
-        addSliderRow(key, m_iterSlider, m_iterVal, "Points", 200, "200k");
-        m_iterSlider->setRange(50, 1000);   /* 50k..1M iterations */
-        m_iterSlider->setValue(200);
-        connect(m_iterSlider, &QSlider::valueChanged, this, &ArchitectusStudio::onIterChanged);
-        Armistice::enhanceSlider(m_iterSlider, 200);
-    }
-    auto *appearance = new Armistice::ArmisticeDisclosure("Appearance", QString(), c1);
-    appearance->setObjectName("numinosum/appearance");
-    appearance->setBody(appearanceBody);
-    lay->addWidget(appearance);
+    void mouseMoveEvent(QMouseEvent* e) override {if(e->buttons()&Qt::LeftButton) moveSeed(e);}
+    void mousePressEvent(QMouseEvent* e) override {if(e->button()==Qt::LeftButton) moveSeed(e);}
+};
+}
 
-    /* Phase + meta */
-    {
-        QWidget *row = new QWidget;
-        row->setStyleSheet("background: transparent;");
-        auto *hl = new QHBoxLayout(row);
-        hl->setContentsMargins(0, 6, 0, 0);
-        hl->setSpacing(8);
-        auto *statusKey = new QLabel("STATUS");
-        statusKey->setStyleSheet(keyCss);
-        m_phaseLabel = new QLabel("READY");
-        m_phaseLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Palette::OPHANIM);
-        hl->addWidget(statusKey, 1);
-        hl->addWidget(m_phaseLabel);
-        lay->addWidget(row);
-    }
-
-    m_metaLabel = new QLabel;
-    m_metaLabel->setTextFormat(Qt::PlainText);
-    m_metaLabel->setWordWrap(true);
-    m_metaLabel->setMinimumHeight(94);
-    m_metaLabel->setMinimumWidth(0);
-    m_metaLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_metaLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    m_metaLabel->setStyleSheet(QString(
-        "font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 11px;"
-        "color: %1; background: transparent;"
-    ).arg(toHex(Palette::CINIS)));
-    m_metaLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto *integration = new Armistice::ArmisticeDisclosure("Integration details", QString(), c1);
-    integration->setObjectName("numinosum/integrationDetails");
-    integration->setBody(m_metaLabel);
-    lay->addWidget(integration);
-
-    lay->addStretch(1);
-
-    const auto commandStyle = [&](bool primary) {
-        if (highContrast) return QString();
-        return Armistice::segmentedButtonCss(c1, focus, primary, Armistice::SegmentStyle::Tinted);
-    };
-    const QString primaryCss = commandStyle(true);
-    const QString secondaryCss = commandStyle(false);
-    for (QPushButton *button : {m_colorVel, m_colorTime, m_colorCrd})
-        button->setStyleSheet(secondaryCss);
-
-    m_btnRotate = new QPushButton("Auto-rotate");
-    m_btnRotate->setMinimumHeight(34);
-    m_btnRotate->setToolTip("Rotate the camera automatically. Space toggles rotation; dragging the canvas pauses it.");
-    m_btnRotate->setCheckable(true);
-    m_btnRotate->setChecked(true);
-    m_btnRotate->setCursor(Qt::PointingHandCursor);
-    m_btnRotate->setStyleSheet(secondaryCss);
-    connect(m_btnRotate, &QPushButton::toggled, this, [this](bool on) {
-        if (m_canvas) m_canvas->setAutoRotate(on);
+ArchitectusStudio::ArchitectusStudio(QWidget* parent):QMainWindow(parent) {
+    setWindowTitle(IDENTITY_LAT);
+    applyWindowPreset(this,WindowPreset::Canvas);
+    armisticeFramelessSetup(this,WindowKey::CloseX|WindowKey::Maximize);
+    setStatusBar(nullptr);
+    setAttribute(Qt::WA_TranslucentBackground,false);
+    setAttribute(Qt::WA_DeleteOnClose,true);
+    auto root=new QWidget;
+    setCentralWidget(root);
+    root->setObjectName("studio");
+    root->setStyleSheet("#studio{background:#07060a;}");
+    auto col=stack(root);
+    col->setSpacing(0);
+    col->addWidget(new ArmisticeTitleBar(this,IDENTITY_LAT,IDENTITY_LAT));
+    setAcceptDrops(true);
+    const auto pair=Armistice::identityColors(IDENTITY_LAT);
+    accent=pair.first;
+    canvas=new NuminosumCanvas;
+    canvas->setMouseTracking(true);
+    loadCodex();
+    buildShell(col);
+    worker=new NuminosumWorker(this);
+    connect(worker,&NuminosumWorker::resultReady,this,&ArchitectusStudio::finished);
+    dispatch.setSingleShot(true);
+    refine.setSingleShot(true);
+    connect(&dispatch,&QTimer::timeout,this,&ArchitectusStudio::launch);
+    connect(&refine,&QTimer::timeout,this,[this]{schedule(false);});
+    connect(&routeTimer,&QTimer::timeout,this,[this]{
+        if(worker->isRunning() || dispatch.isActive()) return;
+        int step=mix->slider->value()+10;
+        mix->slider->setValue(std::min(1000,step));
+        if(step>=1000) playRoute(false);
     });
-    connect(m_canvas, &NuminosumCanvas::autoRotateChanged, m_btnRotate, &QPushButton::setChecked);
-    auto *cameraRow = new QHBoxLayout;
-    cameraRow->setSpacing(8);
-    cameraRow->addWidget(m_btnRotate, 1);
-    auto *resetView = new QPushButton("Reset view");
-    resetView->setMinimumHeight(34);
-    resetView->setCursor(Qt::PointingHandCursor);
-    resetView->setStyleSheet(secondaryCss);
-    resetView->setToolTip("Restore the camera orientation. Shortcut: R.");
-    connect(resetView, &QPushButton::clicked, m_canvas, &NuminosumCanvas::resetCamera);
-    cameraRow->addWidget(resetView, 1);
-    lay->addLayout(cameraRow);
-
-    m_btnReset = new QPushButton("Reset parameters");
-    m_btnReset->setMinimumHeight(34);
-    m_btnReset->setCursor(Qt::PointingHandCursor);
-    m_btnReset->setStyleSheet(secondaryCss);
-    connect(m_btnReset, &QPushButton::clicked, this, [this]() {
-        applyPresetDefaults(m_presetIdx);
-        scheduleRecompute();
+    connect(canvas,&NuminosumCanvas::failed,this,[this](const QString& msg){
+        status->setText("GL ERROR");
+        status->setToolTip(msg);
+        showHint(msg,0);
+        qWarning().noquote()<<msg;
     });
-    lay->addWidget(m_btnReset);
-
-    m_btnShot = new QPushButton("Export PNG");
-    m_btnShot->setMinimumHeight(34);
-    m_btnShot->setCursor(Qt::PointingHandCursor);
-    m_btnShot->setToolTip(tr("Export the current canvas as a PNG (Ctrl+E or Ctrl+S)."));
-    m_btnShot->setStyleSheet(primaryCss);
-    connect(m_btnShot, &QPushButton::clicked, this, &ArchitectusStudio::screenshot);
-    lay->addWidget(m_btnShot);
-}
-
-/* =========================================================================
- * Preset / param helpers
- * ========================================================================= */
-
-void ArchitectusStudio::applyPresetDefaults(int idx) {
-    const auto &presets = numinosum::presets();
-    if (idx < 0 || idx >= static_cast<int>(presets.size())) return;
-    m_presetIdx = idx;
-    const auto &ps = presets[idx];
-    m_p0 = ps.p0Default; m_p1 = ps.p1Default; m_p2 = ps.p2Default;
-    m_vVisc = numinosum::V_VISC_LEGACY;
-
-    updateParamVisibility();
-
-    const auto r0 = numinosum::paramRange(ps.p0Label);
-    const auto r1 = numinosum::paramRange(ps.p1Label);
-    const auto r2 = numinosum::paramRange(ps.p2Label);
-
-    QSignalBlocker b0(m_p0Slider), b1(m_p1Slider), b2(m_p2Slider), bv(m_vSlider);
-    m_p0Slider->setValue(valToPos(m_p0, r0.lo, r0.hi));
-    m_p1Slider->setValue(valToPos(m_p1, r1.lo, r1.hi));
-    m_p2Slider->setValue(valToPos(m_p2, r2.lo, r2.hi));
-    m_vSlider ->setValue(valToPos(m_vVisc, 0.0, 1.0));
-
-    if (m_canvas) m_canvas->setCamDistance(static_cast<float>(ps.camDist));
-    if (m_systemCombo && m_systemCombo->currentIndex() != idx) {
-        m_systemCombo->setCurrentIndex(idx);
-    }
-
-    updateSliderLabels();
-    updateMeta();
-}
-
-void ArchitectusStudio::updateSliderLabels() {
-    const auto &ps = numinosum::presets()[m_presetIdx];
-    // Keep mathematical symbols (a, A, m0, …) in their original case.
-    const auto parameterName = [](const char *token) {
-        auto label = QString::fromUtf8(token);
-        if (label.size() > 2) label[0] = label[0].toUpper();
-        if (label == "mu") return QStringLiteral("Mu");
-        return label;
-    };
-    m_p0Key->setText(parameterName(ps.p0Label));
-    m_p1Key->setText(parameterName(ps.p1Label));
-    m_p2Key->setText(parameterName(ps.p2Label));
-    m_p0Slider->setAccessibleName(m_p0Key->text());
-    m_p1Slider->setAccessibleName(m_p1Key->text());
-    m_p2Slider->setAccessibleName(m_p2Key->text());
-    m_p0Val->setText(QString::number(m_p0, 'f', 3));
-    m_p1Val->setText(QString::number(m_p1, 'f', 3));
-    m_p2Val->setText(QString::number(m_p2, 'f', 3));
-    m_vVal->setText(QString::number(m_vVisc, 'f', 3));
-}
-
-void ArchitectusStudio::updateParamVisibility() {
-    const auto &ps = numinosum::presets()[m_presetIdx];
-    auto isInert = [](const char *l) {
-        return l && (std::string(l) == "_" || std::string(l) == "__");
-    };
-    if (m_p0Row) m_p0Row->setVisible(!isInert(ps.p0Label));
-    if (m_p1Row) m_p1Row->setVisible(!isInert(ps.p1Label));
-    if (m_p2Row) m_p2Row->setVisible(!isInert(ps.p2Label));
-    if (m_vRow)  m_vRow ->setVisible(ps.hasVSlider);
-}
-
-void ArchitectusStudio::updateMeta() {
-    const auto &ps = numinosum::presets()[m_presetIdx];
-    QString meta = QString(
-        "SYSTEM : %1\n"
-        "dt     : %2\n"
-        "ITER   : %3k\n"
-        "COLOR  : %4"
-    ).arg(ps.name)
-     .arg(ps.dt, 0, 'g', 3)
-     .arg(m_nIter / 1000)
-     .arg(m_colorMode == 0 ? "VELOCITY" : m_colorMode == 1 ? "TIME" : "COORD");
-    if (ps.hasVSlider)
-        meta += QString("\nV-TAX  : %1").arg(m_vVisc, 0, 'f', 3);
-    if (m_metaLabel) m_metaLabel->setText(meta);
-}
-
-/* =========================================================================
- * Slot wiring
- * ========================================================================= */
-
-void ArchitectusStudio::onSystemChanged(int idx) {
-    applyPresetDefaults(idx);
-    scheduleRecompute(0);
-}
-
-void ArchitectusStudio::onParamChanged() {
-    const auto &ps = numinosum::presets()[m_presetIdx];
-    const auto r0 = numinosum::paramRange(ps.p0Label);
-    const auto r1 = numinosum::paramRange(ps.p1Label);
-    const auto r2 = numinosum::paramRange(ps.p2Label);
-    m_p0 = posToVal(m_p0Slider->value(), r0.lo, r0.hi);
-    m_p1 = posToVal(m_p1Slider->value(), r1.lo, r1.hi);
-    m_p2 = posToVal(m_p2Slider->value(), r2.lo, r2.hi);
-    updateSliderLabels();
-    updateMeta();
-    scheduleRecompute();
-}
-
-void ArchitectusStudio::onViscositySliderChanged(int val) {
-    m_vVisc = posToVal(val, 0.0, 1.0);
-    updateSliderLabels();
-    updateMeta();
-    scheduleRecompute();
-}
-
-void ArchitectusStudio::onColorModeChanged(int mode) {
-    m_colorMode = static_cast<numinosum::ColorMode>(mode);
-    m_colorVel ->setChecked(mode == 0);
-    m_colorTime->setChecked(mode == 1);
-    m_colorCrd ->setChecked(mode == 2);
-    updateMeta();
-    scheduleRecompute();
-}
-
-void ArchitectusStudio::onPointSizeChanged(int val) {
-    const float sz = 0.5f + (val / 1000.0f) * 6.5f;   /* 0.5 .. 7.0 */
-    m_pointVal->setText(QString::number(sz, 'f', 1));
-    if (m_canvas) m_canvas->setPointSize(sz);
-}
-
-void ArchitectusStudio::onIterChanged(int val) {
-    m_nIter = val * 1000;     /* slider in 'k' units */
-    m_iterVal->setText(QString::number(val) + QStringLiteral("k"));
-    updateMeta();
-    scheduleRecompute();
-}
-
-void ArchitectusStudio::scheduleRecompute(int delayMs) {
-    ++m_requestEpoch;
-    if (m_worker && m_worker->isRunning())
-        m_worker->requestInterruption();
-    m_debounce.start(std::max(0, delayMs));
-}
-
-void ArchitectusStudio::recompute() {
-    if (!m_worker) return;
-    if (m_worker->isRunning()) {
-        /* A compute is already in flight; queue another via debounce. */
-        m_debounce.start();
-        return;
-    }
-    m_phaseLabel->setText("COMPUTING");
-    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Palette::VENENUM);
-    m_worker->configure(m_requestEpoch, m_presetIdx, m_nIter, m_nWarmup,
-                        m_p0, m_p1, m_p2, m_vVisc, m_colorMode);
-    m_worker->start();
-}
-
-void ArchitectusStudio::onWorkerFinished(quint64 epoch,
-                                         numinosum::Buffer pts,
-                                         numinosum::Buffer cols,
-                                         int n, bool diverged,
-                                         bool cancelled)
-{
-    if (cancelled || epoch != m_requestEpoch) return;
-    if (m_canvas) m_canvas->setData(std::move(pts), std::move(cols), n);
-    m_phaseLabel->setText(diverged ? "DIVERGED" : (n > 0 ? "READY" : "EMPTY"));
-    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, diverged ? Palette::RUBEDO : Palette::OPHANIM);
-}
-
-void ArchitectusStudio::screenshot() {
-    if (!m_canvas) return;
-    const QImage img = m_canvas->canvasImage();
-    const Armistice::UiState ui(QStringLiteral("numinosum"));
-    const QString defaultName = Armistice::exportPngName(QStringLiteral("NUMINOSUM"), numinosum::presets()[m_presetIdx].name);
-    const QString outDir = ui.exportFolder(
-        Armistice::Paths::exportPath(QStringLiteral("CANON/MATERIA/APP/NUMINOSUM")));
-    if (outDir.isEmpty()) { Armistice::warning(this, "Export unavailable", "No writable export directory is available. Check user-profile permissions."); return; }
-    QDir().mkpath(outDir);
-    const QString path = QFileDialog::getSaveFileName(this, "Export PNG",
-                                                      outDir + "/" + defaultName,
-                                                      "PNG Image (*.png)");
-    if (path.isEmpty()) return;
-    /* QA-swarm fix: honor the PNG writer's return so a write to a read-only/full
-       location surfaces a failure instead of silently reporting success. */
-    const bool ok = Armistice::savePngAtomic(img, path);
-    if (ok) {
-        ui.rememberExport(path);
-        Armistice::showExportNotice(this, path);
-    }
-    if (m_phaseLabel) {
-        m_phaseLabel->setText(ok ? "SAVED" : "SAVE FAILED");
-        Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, ok ? Palette::OPHANIM : Palette::RUBEDO);
+    setPage(0);
+    setSystem(0);
+    material(1);
+    ArmisticeGeometry::restore(this);
+    if(qEnvironmentVariableIsSet("ARMISTICE_CINEMATIC")) {
+        resize(1920,1080);
+        auto tour=new QTimer(this);
+        connect(tour,&QTimer::timeout,this,[this,i=0]() mutable {
+            static const int ids[]={0,1,6,2};
+            systems->setCurrentIndex(ids[++i%4]);
+        });
+        QTimer::singleShot(8000,this,[tour]{tour->start(3000);});
     }
 }
 
-void ArchitectusStudio::toggleAutoRotate() {
-    if (m_btnRotate) m_btnRotate->setChecked(!m_btnRotate->isChecked());
+ArchitectusStudio::~ArchitectusStudio(){shutdown();}
+void ArchitectusStudio::shutdown(){
+    if(closing) return;
+    closing=true;
+    ++epoch;
+    dispatch.stop(); refine.stop(); routeTimer.stop();
+    disconnect(worker,nullptr,this,nullptr);
+    worker->requestInterruption();
+    worker->wait();
+}
+void ArchitectusStudio::closeEvent(QCloseEvent* e){
+    if(recording){e->ignore();return;}
+    shutdown();
+    QMainWindow::closeEvent(e);
 }
 
-void ArchitectusStudio::keyPressEvent(QKeyEvent *event) {
-    if (event->key() == Qt::Key_E && event->modifiers() == Qt::ControlModifier) {
-        if (!event->isAutoRepeat()) screenshot();
-        return;
-    }
-    const int k = event->key();
-    if (k == Qt::Key_Escape) {
-        if (event->isAutoRepeat()) return;
-        if (m_debounce.isActive() || (m_worker && m_worker->isRunning())) {
-            ++m_requestEpoch;
-            m_debounce.stop();
-            if (m_worker && m_worker->isRunning()) m_worker->requestInterruption();
-            m_phaseLabel->setText(tr("Stopped"));
+QPushButton* ArchitectusStudio::button(QString text,bool checkable,bool primary) {
+    auto b=new QPushButton(text);
+    b->setCursor(Qt::PointingHandCursor);
+    b->setCheckable(checkable);
+    b->setMinimumHeight(30);
+    b->setStyleSheet(Armistice::studioCommandCss(accent,primary));
+    b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    b->setAccessibleName(text);
+    return b;
+}
+QPushButton* ArchitectusStudio::quiet(QString text) {
+    auto b=button(text);
+    b->setMinimumHeight(28);
+    b->setStyleSheet(tone::quiet(accent));
+    return b;
+}
+QPushButton* ArchitectusStudio::tab(QString text) {
+    auto b=button(text,true);
+    b->setMinimumHeight(28);
+    b->setStyleSheet(tone::tab(accent));
+    return b;
+}
+
+void ArchitectusStudio::Dial::show(double v) {
+    QSignalBlocker block(slider);
+    slider->setValue(qRound(std::clamp((v-low)/(high-low),0.,1.)*1000));
+    edit->setText(QString::number(v,'g',digits==0?9:digits));
+    edit->setCursorPosition(0);
+    edit->setToolTip(QString::number(v,'g',17));
+}
+
+ArchitectusStudio::Dial* ArchitectusStudio::dial(QVBoxLayout* l,QString name,double lo,double hi,
+                                                 double v,std::function<void(double)> fn,int digits) {
+    auto d=new Dial{new QWidget,new QLabel(name),new QSlider(Qt::Horizontal),new QLineEdit,
+                    lo,hi,digits,std::move(fn)};
+    auto h=new QHBoxLayout(d->row);
+    h->setContentsMargins(0,0,0,0);
+    h->setSpacing(RowGap);
+    d->row->setMinimumHeight(26);
+    d->label->setFixedWidth(LabelColumn);
+    d->label->setStyleSheet(tone::label());
+    d->slider->setStyleSheet(Armistice::sliderCss(accent));
+    d->slider->setRange(0,1000);
+    d->slider->setAccessibleName(name);
+    d->edit->setAccessibleName(name+" value");
+    // One value column, so every slider on a page ends on the same line. Only the
+    // long seed values, in their own disclosure, take a wider one.
+    d->edit->setFixedWidth(digits>=15?140:digits>=12?118:84);
+    d->edit->setAlignment(Qt::AlignRight);
+    // Readouts rest in argent without a rule. Hover and focus show they can be edited.
+    d->edit->setStyleSheet(Armistice::inputCss(Armistice::Palette::ARGENT)
+        +"QLineEdit{font-size:12px;font-weight:500;border-bottom:1px solid transparent;}");
+    h->addWidget(d->label);
+    h->addWidget(d->slider,1);
+    h->addWidget(d->edit);
+    l->addWidget(d->row);
+    d->show(v);
+    connect(d->slider,&QSlider::valueChanged,this,[d](int i){
+        double x=d->low+(d->high-d->low)*i/1000.;
+        if(!d->digits) x=std::round(x);
+        d->show(x); d->changed(x);
+    });
+    connect(d->edit,&QLineEdit::editingFinished,this,[d]{
+        if(!d->edit->isModified()) return;
+        bool ok=false;
+        double x=d->edit->text().toDouble(&ok);
+        if(!ok || !std::isfinite(x) || x<d->low || x>d->high) {
+            d->show(d->edit->toolTip().toDouble());
+            QToolTip::showText(d->edit->mapToGlobal(QPoint(0,0)),QString("Enter %1 to %2").arg(d->low).arg(d->high),d->edit);
             return;
         }
-        Armistice::confirmEscape(this, event);
-        return;
+        if(!d->digits) x=std::round(x);
+        d->show(x); d->changed(x);
+    });
+    connect(d->row,&QObject::destroyed,[d]{delete d;});
+    return d;
+}
+
+void ArchitectusStudio::loadCodex() {
+    Armistice::EntityVariants variants;
+    for(const auto &src:Armistice::grandCodexSources()) {
+        auto book=codex_load(src.path.toUtf8().constData());
+        if(!book) continue;
+        for(int i=0;i<book->count;i++){
+            const auto& e=book->entities[i];
+            QString name=variants.add(QString::fromUtf8(e.name),src.pillar,e.alpha,e.mu,e.eps);
+            if(!name.isEmpty() && std::isfinite(e.alpha) && std::isfinite(e.mu) && std::isfinite(e.eps))
+                catalog.append(Entity{name,e.alpha,e.mu,e.eps});
+        }
+        codex_free(book);
     }
-    if (k == Qt::Key_Space) { toggleAutoRotate(); return; }
-    if (k == Qt::Key_R && !(event->modifiers() & Qt::ControlModifier)) {
-        if (m_canvas) m_canvas->resetCamera();
-        return;
+    usingSampleCatalog=catalog.isEmpty();
+    if(usingSampleCatalog) catalog={{"CARBON",-2.55,.6,.1},{"FERRITE LATTICE",1.1065,1.1065,.012}};
+}
+QLineEdit* ArchitectusStudio::search(QVBoxLayout* l,QString label,std::function<void(const Entity&)> fn) {
+    auto entry=new QLineEdit;
+    entry->setMaxLength(256);
+    entry->setStyleSheet(Armistice::textFieldCss(accent));
+    entry->setPlaceholderText(label);
+    entry->setClearButtonEnabled(true);
+    entry->setAccessibleName(label);
+    entry->setMinimumHeight(34);
+    QStringList names;
+    for(const auto& item:catalog) names<<item.name;
+    auto completion=new QCompleter(names,entry);
+    completion->setCaseSensitivity(Qt::CaseInsensitive);
+    completion->setFilterMode(Qt::MatchContains);
+    completion->setMaxVisibleItems(12);
+    completion->popup()->setStyleSheet(tone::list(accent,"QListView"));
+    entry->setCompleter(completion);
+    entry->setToolTip("Type part of a name and choose a result. Ctrl+F focuses the source.");
+    connect(entry,&QLineEdit::textEdited,this,[this,entry]{
+        if(entry==destination) {
+            playRoute(false);
+            goal={};
+            route->setEnabled(false);
+            mix->row->setEnabled(false);
+            noteRoute({});
+        }
+    });
+    auto apply=[this,entry,fn](const QString& text){
+        for(const auto& item:catalog) if(item.name.compare(text,Qt::CaseInsensitive)==0){
+            entry->setText(item.name);
+            fn(item);
+            return;
+        }
+    };
+    connect(completion,qOverload<const QString&>(&QCompleter::activated),this,apply);
+    connect(entry,&QLineEdit::returnPressed,this,[entry,apply]{apply(entry->text());});
+    l->addWidget(entry);
+    return entry;
+}
+void ArchitectusStudio::buildStage(QVBoxLayout* stage) {
+    stage->setSpacing(0);
+    buildPlots(stage);
+    // One transport band under the canvas: camera, playback, scene readout.
+    cameraBar=new QWidget;
+    cameraBar->setObjectName("transport");
+    cameraBar->setAttribute(Qt::WA_StyledBackground,true);
+    cameraBar->setStyleSheet("#transport{background:#07060a;border-top:1px solid rgba(255,255,255,0.06);}");
+    cameraBar->setFixedHeight(42);
+    auto bar=new QHBoxLayout(cameraBar);
+    bar->setContentsMargins(12,0,12,0);
+    bar->setSpacing(2);
+    const QStringList reach={"Orbit the sculpture   ·   right-drag pans, the wheel zooms   ·   V cycles","Fly through it   ·   W A S D",
+                             "Descend to a region   ·   W A S D takes over","Follow the orbit in order"};
+    for(int i=0;i<4;++i){
+        views[i]=tab(motions[i]);
+        // As wide as its word, so the four names keep one gap between them.
+        views[i]->setStyleSheet(views[i]->styleSheet()+"QPushButton{padding-left:10px;padding-right:10px;}");
+        views[i]->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+        views[i]->setToolTip(reach[i]);
+        bar->addWidget(views[i]);
+        connect(views[i],&Button::clicked,this,[this,i]{canvas->setMotion(i);});
     }
-    if (k == Qt::Key_P && !(event->modifiers() & Qt::ControlModifier)) {
-        applyPresetDefaults(m_presetIdx);
-        scheduleRecompute();
-        return;
+    bar->addSpacing(12);
+    run=quiet("Pause");
+    run->setCheckable(true);
+    pin(run,62);
+    run->setToolTip("Play or pause the camera   Space");
+    auto home=quiet("Reset");
+    pin(home,56);
+    bar->addWidget(run);
+    bar->addWidget(home);
+    home->setToolTip("Fit the sculpture and return to Orbit   R");
+    connect(home,&Button::clicked,canvas,&NuminosumCanvas::resetCamera);
+    connect(run,&Button::clicked,this,[this]{canvas->setAutoRotate(!canvas->autoRotate()); canvas->setFocus();});
+    connect(canvas,&NuminosumCanvas::autoRotateChanged,this,[this]{updateView();});
+    connect(canvas,&NuminosumCanvas::motionChanged,this,[this]{updateView();});
+    bar->addSpacing(12);
+    caption=new ElideLabel;
+    bar->addWidget(caption,1);
+    bar->addSpacing(12);
+    status=new QLabel;
+    status->setStyleSheet(tone::data(QColor(tone::on(accent))));
+    // Room for the usual readout, so a changing count never clips or shoves its neighbours.
+    status->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    status->setMinimumWidth(QFontMetrics(tone::monoFont(11)).horizontalAdvance("2000k SAMPLES"));
+    bar->addWidget(status);
+    bar->addSpacing(8);
+    auto isolate=quiet("Focus");
+    pin(isolate,56);
+    isolate->setToolTip("Show the sculpture alone. F11 or Escape returns.");
+    connect(isolate,&Button::clicked,this,[this]{focusStage(true);});
+    bar->addWidget(isolate);
+    stage->addWidget(cameraBar);
+    // Guidance arrives over the canvas when the camera mode changes, then leaves.
+    hint=new QLabel(canvas);
+    hint->setAttribute(Qt::WA_TransparentForMouseEvents);
+    hint->setTextFormat(Qt::PlainText);
+    hint->setStyleSheet(Armistice::labelCss(Armistice::LabelRole::Body,Armistice::Palette::ASPHODEL,11)
+        +"background:rgba(5,4,4,0.80);border-radius:2px;padding:4px 9px;");
+    hint->hide();
+    hintTimer.setSingleShot(true);
+    connect(&hintTimer,&QTimer::timeout,this,[this]{hintLive=false;placeOverlays();});
+    canvas->installEventFilter(this);
+    canvas->setFocus();
+}
+void ArchitectusStudio::buildRail(QVBoxLayout* l) {
+    l->setSpacing(RowGap);
+    // The workspace header echoes the fleet identity block: carved title, caption, rule.
+    inspectorTitle=new QLabel;
+    inspectorTitle->setAlignment(Qt::AlignCenter);
+    inspectorTitle->setStyleSheet(QString("color:%1;font-family:%2;font-weight:700;font-size:17px;"
+        "letter-spacing:4px;background:transparent;").arg(tone::on(accent),tone::title()));
+    inspectorSub=new QLabel;
+    inspectorSub->setAlignment(Qt::AlignCenter);
+    inspectorSub->setStyleSheet(tone::prose());
+    l->addWidget(inspectorTitle);
+    l->addWidget(inspectorSub);
+    l->addWidget(new ArmisticeDivider(QString(),Armistice::identityColors(IDENTITY_LAT).second));
+    pages=new QStackedWidget;
+    for(int i=0;i<8;++i) {
+        auto w=new QWidget;
+        pages->addWidget(w);
+        auto layout=stack(w);
+        if(i==0) buildSculpture(layout);
+        if(i==1) buildLab(layout);
+        if(i==2) buildFlight(layout);
+        if(i==3)buildGenesis(layout);
+        if(i==4)buildSpeculum(layout);
+        if(i==5)buildScout(layout);
+        if(i==6)buildCinema(layout);
+        if(i==7)buildForge(layout);
+        layout->addStretch(1);
     }
-    if (k == Qt::Key_S && (event->modifiers() & Qt::ControlModifier)) { screenshot(); return; }
-    if (k == Qt::Key_B && (event->modifiers() & Qt::ControlModifier)) {
-        if (m_sidebar) Armistice::toggleSidebar(m_sidebar, 0);
-        return;
+    l->addWidget(pages);
+    l->addStretch(1);
+}
+void ArchitectusStudio::buildSculpture(QVBoxLayout* l) {
+    sectionTitle(l,"MATERIAL");
+    QStringList tooltip={"Translucent particles","Polished gold","Translucent relief",
+                        "Matte charcoal","Luminous particles","Ivory cutaway","Jade","Wax","Veined marble","Luminous volume","Smoke volume"};
+    auto grid=new QGridLayout;
+    grid->setContentsMargins(0,0,0,0);
+    grid->setSpacing(3);
+    l->addLayout(grid);
+    for(int i=0;i<11;++i) {
+        finishes[i]=button(materials[i],true);
+        finishes[i]->setFixedHeight(28);
+        finishes[i]->setStyleSheet(tone::chip(accent));
+        finishes[i]->setIcon(materialIcon(i));
+        finishes[i]->setIconSize({16,16});
+        finishes[i]->setToolTip(tooltip[i]);
+        connect(finishes[i],&Button::clicked,this,[this,i]{material(i);});
+        grid->addWidget(finishes[i],i/3,i%3);
     }
-    QMainWindow::keyPressEvent(event);
+    for(int c=0;c<3;++c) grid->setColumnStretch(c,1);
+    sectionTitle(l,"SURFACE");
+    auto &s=canvas->finish;
+    light=dial(l,"Light",0,360,s.light,[this](double x){canvas->finish.light=float(x); canvas->update();},0);
+    density=dial(l,"Density",.05,1.6,s.threshold,[this](double x){canvas->finish.threshold=float(x); canvas->update();});
+    density->row->setToolTip("Raise the density threshold to isolate frequently visited regions.");
+    size=dial(l,"Grain",.6,9,s.grain,[this](double x){canvas->finish.grain=float(x); canvas->update();});
+    bindValue(l,"Exposure",.1,4,s.exposure,[this]{canvas->update();});
+    section=dial(l,"Cut",-1.8,1.8,s.cut,[this](double x){canvas->finish.cut=float(x); canvas->update();});
+    section->row->setToolTip("Slide the cutting plane from front to back. Zero passes through the centre.");
+    auto cuts=presetRow(l);
+    for(auto pair:{std::pair{"Whole",-1.8f},{"Half",0.f},{"Core",.35f}}) {
+        auto b=quiet(pair.first);
+        b->setToolTip(QString("Cut  %1").arg(pair.second));
+        cuts->addWidget(b,1);
+        connect(b,&Button::clicked,this,[this,pair]{section->show(pair.second); section->changed(pair.second);});
+    }
+    colorGroup=new QWidget;
+    auto colorRow=labelled(stack(colorGroup),"Colour");
+    colorRow->setSpacing(2);
+    const QStringList pigments={"Velocity","Time","Position"};
+    for(int i=0;i<3;++i) {
+        colors[i]=tab(pigments[i]);
+        colors[i]->setChecked(i==0);
+        colorRow->addWidget(colors[i],1);
+        connect(colors[i],&Button::clicked,this,[this,i]{
+            color=numinosum::ColorMode(i);
+            for(int j=0;j<3;++j) colors[j]->setChecked(i==j);
+            schedule();
+        });
+    }
+    l->addWidget(colorGroup);
+    breathe=toggle(l,"Breathe","Slowly vary the displayed density contour or the light in the particles. Leaves the equation unchanged.");
+    connect(breathe,&QAbstractButton::clicked,canvas,&NuminosumCanvas::setBreathing);
+    l->addSpacing(4);
+    buildOptics(l);
+    sectionTitle(l,"SAMPLING");
+    pointsDial=dial(l,"Points · k",50,2000,samples/1000,[this](double x){samples=int(x)*1000;schedule(true);},0);
+    bindValue(l,"Warmup",0,5000,warmup,[this]{schedule(true);},0);
+}
+void ArchitectusStudio::buildLab(QVBoxLayout* l) {
+    sectionTitle(l,"PARAMETERS");
+    for(int i=0;i<3;++i) {
+        coords[i]=dial(l,QStringList{"Alpha","Mu","Epsilon"}[i],-6,6,0,[this,i](double x){
+            if(routeTimer.isActive()) playRoute(false);
+            (i==0?current.a:i==1?current.m:current.e)=x;
+            if(!systemId) {current.name.clear();source->clear();}
+            start=current;
+            mix->show(0);
+            if(!goal.name.isEmpty()) noteRoute("Custom  →  "+goal.name);
+            schedule(true);
+        },7);
+    }
+    coupling=dial(l,"Viscosity",0,2,viscosity,[this](double x){viscosity=x; schedule(true);},7);
+    // The coordinates are the sculpture. They alone carry the identity ink.
+    for(auto d:{coords[0],coords[1],coords[2],coupling})
+        d->edit->setStyleSheet(Armistice::inputCss(QColor(tone::on(accent)))
+            +"QLineEdit{font-size:12px;font-weight:600;border-bottom:1px solid transparent;}");
+    viscosityPresets=new QWidget;
+    auto vRow=presetRow(stack(viscosityPresets));
+    for(auto pair:{std::pair{"Canon",numinosum::V_VISC},{"Legacy",.3},{"Day Zero",1.}}) {
+        auto b=quiet(pair.first);
+        vRow->addWidget(b,1);
+        b->setToolTip("Viscosity  "+QString::number(pair.second,'g',17));
+        connect(b,&Button::clicked,this,[this,pair]{coupling->show(pair.second);coupling->changed(pair.second);});
+    }
+    l->addWidget(viscosityPresets);
+    equations=new QWidget;
+    auto lab=stack(equations);
+    lab->addSpacing(12);
+    lab->addWidget(new ArmisticeSectionLabel("RULE"));
+    modeBox=choice(lab,models,[this](int i){selectModel(i);},"Rule");
+    ringBox=new QWidget; lab->addWidget(ringBox);
+    auto ring=stack(ringBox);
+    auto models=row(ring,2);
+    for(int i=0;i<2;++i) {
+        patterns[i]=tab(i?"TRIQUETRA":"NUMINOSUM");
+        models->addWidget(patterns[i],1);
+        connect(patterns[i],&Button::clicked,this,[this,i]{
+            auto seedState=equation.seed;
+            auto magnets=equation.poles;
+            bool magnetic=equation.model==numinosum::Magnet;
+            equation={};equation.seed=seedState;
+            if(magnetic){equation.model=numinosum::Magnet;equation.poles=magnets;}
+            equation.row={0,i?0:10,0,0};
+            equation.dimensions=3;
+            equation.anchor=equation.spin=equation.projection=0;
+            refresh();
+            schedule();
+        });
+    }
+    models->addSpacing(10);
+    dim=tab("4D");
+    dim->setToolTip("Add a fourth axis w to the ring");
+    models->addWidget(dim);
+    pin(dim,44);
+    connect(dim,&Button::clicked,this,[this](bool four){
+        equation.dimensions=four?4:3;
+        refresh(); schedule();
+    });
+    // The live rule sits with the controls that shape it.
+    livePanel=new QWidget;
+    ring->addWidget(livePanel);
+    auto live=stack(livePanel);
+    live->setSpacing(3);
+    for(int i=0;i<4;++i) {
+        auto w=rules[i]=new QWidget;
+        auto h=new QHBoxLayout(w);
+        h->setContentsMargins(0,0,0,0);
+        h->setSpacing(3);
+        QString name=QString("xyzw").mid(i,1);
+        auto label=new QLabel(name+"′ =");
+        label->setFixedWidth(30);
+        label->setStyleSheet(tone::data(Armistice::Palette::PRUINA)+"font-size:12px;");
+        h->addWidget(label);
+        for(int k=0;k<4;++k) {
+            auto b=terms[i][k]=button("",true);
+            b->setAccessibleName(name+" · "+QStringList{"leading sign","weight sign","coupling sign","coupling function"}[k]);
+            b->setToolTip(k==3?"Change sine to cosine or back":"Reverse this term");
+            b->setFixedHeight(26);
+            b->setStyleSheet(tone::term(accent));
+            h->addWidget(b,k==2?3:k==1?10:9);
+            connect(b,&Button::clicked,this,[this,i,k]{
+                equation.row[i]^=1<<k;
+                updateRule();
+                schedule(true);
+            });
+        }
+        live->addWidget(w);
+    }
+    ruleNote=info(ring);
+    ruleNote->setStyleSheet(tone::data(Armistice::Palette::CINIS));
+    ruleNote->setToolTip("Click a term to flip its sign or function. Anchor adds to each signed μ before multiplication.");
+    spin=dial(ring,"Spin",-4,4,0,[this](double x){equation.spin=x;updateRule();schedule(true);},5);
+    anchor=dial(ring,"Anchor",-4,4,0,[this](double x){equation.anchor=x;updateRule();schedule(true);},5);
+    anchor->row->setToolTip("Anchor adds to each signed μ before multiplication.");
+    buildEngine(lab);
+    auto seeds=new Armistice::ArmisticeDisclosure("Seed & precision","",accent);
+    seeds->setObjectName("seedPanel");
+    auto seedPanel=new QWidget;
+    auto sl=stack(seedPanel);
+    auto pad=new SeedPad(equation);
+    seedPad=pad;
+    sl->addWidget(pad);
+    for(int i=0;i<int(equation.seed.size());++i)
+        seed[i]=dial(sl,"Seed "+QString("xyzwuvrs").mid(i,1),-3,3,equation.seed[i],
+            [this,i](double x){equation.seed[i]=x;seedPad->update();schedule(true);},i<4?15:12);
+    pad->onMove=[this]{seed[0]->show(equation.seed[0]);seed[1]->show(equation.seed[1]);schedule(true);};
+    auto choices=row(sl,2);
+    const QStringList shortcuts={"Diagonal","z + 10⁻¹²","Scatter"};
+    const QStringList effect={"Set every seed coordinate to 0.1","Nudge the z seed by 10⁻¹²","Scatter every seed coordinate in −1 … 1"};
+    for(int i=0;i<3;++i){
+        auto b=quiet(shortcuts[i]);
+        b->setObjectName(QString("seed%1").arg(i));
+        if(i==1) seedNudge=b;
+        b->setToolTip(effect[i]);
+        choices->addWidget(b,1);
+        connect(b,&Button::clicked,this,[this,i]{
+            if(i==0) equation.seed.fill(.1);
+            if(i==1) equation.seed[2]+=1e-12;
+            if(i==2) for(auto& v:equation.seed) v=2*QRandomGenerator::global()->generateDouble()-1;
+            refresh(); schedule();
+        });
+    }
+    auto carbon=button("CARBON  ·  diagonal experiment");
+    carbon->setObjectName("carbon");
+    carbon->setToolTip("On CARBON, try the diagonal, then nudge z. The camera fits each result independently.");
+    sl->addWidget(carbon);
+    connect(carbon,&Button::clicked,this,[this]{
+        equation={};
+        equation.row.fill(0);
+        viscosity=numinosum::V_VISC;
+        selectEntity({"CARBON",-2.55,.6,.1});
+    });
+    seeds->setBody(seedPanel);
+    lab->insertWidget(0,seeds);
+    l->addWidget(equations);
+    l->addSpacing(6);
+    auto activate=button("Return to equation from imported PLY");
+    activate->setObjectName("unload");
+    connect(activate,&Button::clicked,this,[this]{setSystem(0);});
+    l->addWidget(activate);
+    auto reset=quiet("Reset parameters");
+    reset->setToolTip("Return this system to its defaults   P");
+    presetRow(l)->addWidget(reset,1);
+    connect(reset,&Button::clicked,this,[this]{setSystem(systemId);});
+}
+void ArchitectusStudio::buildFlight(QVBoxLayout* l) {
+    sectionTitle(l,"FLIGHT");
+    bindValue(l,"Speed",.05,5,canvas->speed);
+    bindValue(l,"FOV",25,110,canvas->fov,[this]{canvas->update();},4);
+    auto views=labelled(l,"View");
+    views->setSpacing(2);
+    const QStringList angles={"Corner","Face","Oblique"};
+    for(int i=0;i<3;++i) {
+        auto b=quiet(angles[i]);
+        views->addWidget(b,1);
+        connect(b,&Button::clicked,this,[this,i]{
+            canvas->resetCamera();
+            canvas->look(i==0?-45.f:i==1?0.f:-55.f,i==0?-35.26439f:i==1?0.f:-20.f);
+        });
+    }
+    auto map=toggle(l,"Flight map","Show the orbit from above, eye position, heading, height and pitch in flight. Excluded from exports.");
+    map->setChecked(true);
+    connect(map,&QAbstractButton::toggled,canvas,&NuminosumCanvas::setNavigator);
+    sectionTitle(l,"RECORD");
+    auto takes=row(l);
+    action(takes,"Save position as key",[this]{
+        if(shots.size()>=128)return;
+        shots.append(captureKey());syncShots();status->setText(QString("KEY %1 SAVED").arg(shots.size()));
+    })->setToolTip("Add the current camera and scene to the Cinema timeline");
+    auto track=action(takes,"Record flight", [this]{captureFlight();},Command);
+    track->setObjectName("track");
+    track->setToolTip("Sample the camera twice per second. Stop to open the flight in Cinema. Up to 128 keys.");
+    journey=new QWidget;
+    auto j=stack(journey);
+    sectionTitle(j,"PILGRIMAGE");
+    j->insertSpacing(0,12);
+    destination=search(j,"Choose a destination…",[this](const Entity& e){
+        playRoute(false);
+        start=current;
+        goal=e;
+        mix->show(0);
+        route->setEnabled(true);
+        mix->row->setEnabled(true);
+        noteRoute((start.name.isEmpty()?"Custom":start.name)+"  →  "+goal.name);
+    });
+    destination->setToolTip("Choose an endpoint from the Grand Codex. The journey moves between the two sets of coordinates with the current rule and seed.");
+    // The route appears once there is one.
+    routeNote=prose(j,{});routeNote->hide();
+    mix=dial(j,"Path %",0,100,0,[this](double x){blendRoute(qRound(x));},0);
+    mix->row->setEnabled(false);
+    route=button("Begin journey",true,true);
+    route->setEnabled(false);
+    connect(route,&Button::clicked,this,&ArchitectusStudio::playRoute);
+    j->addWidget(route);
+    l->addWidget(journey);
+    l->addSpacing(8);
+    auto keys=fold(l,"Controls & keys");
+    prose(keys,"In Orbit, drag to turn, right-drag to pan and use the wheel to zoom.\n\n"
+               "Drag to look around. In flight use W A S D to move and Q / E to descend or rise. Shift accelerates. During a descent, W A S D takes over.\n\n"
+               "Double-click a feature to descend. Witness follows the samples in order, interpolating only the camera.");
+    info(keys,"Space    Play / pause\nR        Reset view\nV        Cycle camera\nP        Reset parameters\n"
+              "F11      Focus the stage\nCtrl+B   Hide the inspector\nCtrl+E   Export PNG\nCtrl+F   Search the Codex\nCtrl+1…8 Workspaces");
 }

@@ -28,7 +28,7 @@ cmake --build build/onefile
 ctest --test-dir build/onefile --output-on-failure --no-tests=error
 ```
 
-The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. To check the native renderer, open Studio, let a system finish computing, orbit and zoom the point cloud, and export the canvas as a PNG. Open the PNG to verify the visible result.
+The release profile produces `build/onefile/numinosum.exe`. The worker test covers computation and cancellation. To check the desktop OpenGL renderer, open NUMINOSUM, let a system finish computing, and orbit the sculpture. Export a PNG and reopen it to verify the embedded scene.
 
 ## Windows CI checks
 
@@ -42,4 +42,4 @@ Add `$qt/bin` to `PATH` before running `ctest`.
 
 ## Desktop fonts and testing
 
-The executable includes Inter, Cinzel Bold and JetBrains Mono Regular. Their SIL Open Font License notices are in [the font directory](sources/FERRUM/CORE/resources/fonts). The Windows icon is embedded in the executable. Keep `ARMISTICE_QA_HOOKS=OFF` for distribution. Local developers can enable it for automated captures and interaction tests.
+The executable includes Inter, Cinzel Bold and JetBrains Mono Regular. Their SIL Open Font License notices are in [the font directory](sources/FERRUM/CORE/resources/fonts). The Windows icon is embedded in the executable. Keep `ARMISTICE_QA_HOOKS=OFF` for distribution. For local coverage, enable that option and run `numinosum.exe --studio-check <output-directory>` from a desktop session with a desktop OpenGL 3.3 driver and FFmpeg with `libx264` on PATH.

@@ -5,9 +5,10 @@
 #include "armistice/armistice_startup_trace.h"
 #include "armistice/armistice_theme.h"
 #include "armistice/armistice_paths.h"
-#include <QImage>
-#include <QDir>
+#include "armistice/armistice_bootstrap.h"
 #include <QApplication>
+#include <QDir>
+#include <QImage>
 #include <QFileInfo>
 #include <QWidget>
 #include <QHash>
@@ -75,6 +76,14 @@ void applyApplicationIcon(QWidget* window) {
         qApp->setWindowIcon(icon);
     if (window)
         window->setWindowIcon(icon);
+}
+
+QPair<QColor, QColor> studioColors(const QString& appName, const QString& identityLat) {
+    if (appName == "ASTERION")
+        return {blend(Palette::FORNAX, Palette::ARGENT, .42), blend(Palette::FULMEN, Palette::ARGENT, .46)};
+    if (appName == "ARIADNE")
+        return {blend(QColor("#F8C476"), Palette::ARGENT, .24), blend(Palette::FULMEN, Palette::ARGENT, .46)};
+    return identityColors(identityLat);
 }
 
 void loadBundledFonts() {
@@ -185,19 +194,16 @@ double relativeLuminance(const QColor& c) {
     return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
 }
 
-QString ensureContrast(const QColor& fg, const QColor& bg, double minRatio) {
-    double lFg = relativeLuminance(fg);
-    double lBg = relativeLuminance(bg);
-    double lighter = std::max(lFg, lBg);
-    double darker  = std::min(lFg, lBg);
-    double ratio = (lighter + 0.05) / (darker + 0.05);
-    if (ratio >= minRatio) return toHex(fg);
+double contrastRatio(const QColor& a, const QColor& b) {
+    const double first = relativeLuminance(a) + 0.05;
+    const double second = relativeLuminance(b) + 0.05;
+    return std::max(first, second) / std::min(first, second);
+}
 
-    double lText = relativeLuminance(Theme::TEXT);
-    double lVoid = relativeLuminance(Theme::BG_VOID);
-    double rText = (std::max(lText, lBg) + 0.05) / (std::min(lText, lBg) + 0.05);
-    double rVoid = (std::max(lVoid, lBg) + 0.05) / (std::min(lVoid, lBg) + 0.05);
-    return (rText > rVoid) ? toHex(Theme::TEXT) : toHex(Theme::BG_VOID);
+QString ensureContrast(const QColor& fg, const QColor& bg, double minRatio) {
+    if (contrastRatio(fg, bg) >= minRatio) return toHex(fg);
+    return toHex(contrastRatio(Theme::TEXT, bg) > contrastRatio(Theme::BG_VOID, bg)
+        ? Theme::TEXT : Theme::BG_VOID);
 }
 
 Patina identityPatina(const QColor& c1) {
@@ -684,13 +690,6 @@ QString buttonCss(const QColor& accent, const QString& sel) {
 }
 
 // ── sliderCss — the canonical fleet QSlider ──────────────────────────────
-// One polished, accent-tinted slider for every app. Consistent geometry
-// (4px rounded groove, 14px dark-core handle with a 2px identity-accent ring,
-// gently-sheened filled track) with the app's own accent as the only variable.
-// Apps must use this instead of hand-rolling QSlider::* stylesheets, so the
-// fleet's sliders read as one instrument (cf. the sidebar-consistency sweep).
-// The handle is a near-void core + accent ring rather than a solid fill, so it
-// stays legible against any identity colour. Cached like buttonCss.
 QString labelCss(LabelRole role, const QColor& color, int pixels, int weight, double tracking) {
     const bool mono = role == LabelRole::MonoStat;
     QString css = QStringLiteral("font-family:%1;font-size:%2px;color:%3;background:transparent;")
@@ -728,54 +727,33 @@ QString segmentedButtonCss(const QColor& accent, const QString& focus, bool prim
 }
 
 QString sliderCss(const QColor& accent) {
+    if (prefersHighContrast()) return {};
     static QMutex cacheMu;
     static QHash<quint64, QString> cache;
     const quint64 key = quint64(accent.rgba());
     {
         QMutexLocker lock(&cacheMu);
-        auto it = cache.constFind(key);
+        const auto it = cache.constFind(key);
         if (it != cache.constEnd()) return it.value();
     }
 
-    // Dialed-back accent — desaturated toward grey so the fill reads subtle & clean.
-    const QString fill = toHex(blend(accent, Palette::CINIS, 0.45));
-
-    QString css = QString(
-        // ── A SISTER TO THE SCROLLBAR ──────────────────────────────────────
-        // Thin 2px bar; a rounded-SQUARE grip (9x15, r3) in the SAME muted
-        // OBOLUS->CINIS grey gradient + faint border as the scrollbar handle,
-        // sized taller than the bar so it HANGS OFF either end rather than
-        // nesting on it. Identity is dialed back into a desaturated fill only.
-        // NB: explicit height on sub/add-page + NO min/max-height on the QSlider
-        // (the tall handle drives the widget height) — without both, Qt fattens
-        // the sub-page to fill the whole row.
-        "QSlider::groove:horizontal { border: none; height: 2px; "
-        "  background: %1; border-radius: 1px; }"
-        "QSlider::sub-page:horizontal { background: %2; height: 2px; border-radius: 1px; }"
-        "QSlider::add-page:horizontal { background: %1; height: 2px; border-radius: 1px; }"
-        "QSlider::handle:horizontal { width: 9px; height: 15px; margin: -7px 0; border-radius: 3px; "
-        "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 %1, stop:0.4 %3, stop:0.6 %3, stop:1 %1); "
-        "  border: 1px solid rgba(120,113,120,0.25); }"
-        "QSlider::handle:horizontal:hover { "
-        "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 %3, stop:0.5 %4, stop:1 %3); "
-        "  border: 1px solid rgba(120,113,120,0.45); }"
-        "QSlider::handle:horizontal:pressed { "
-        "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 %3, stop:0.5 %4, stop:1 %3); "
-        "  border: 1px solid rgba(120,113,120,0.55); }"
-        "QSlider::handle:horizontal:disabled { background: %1; border: 1px solid %1; }"
-        "QSlider::sub-page:horizontal:disabled { background: %1; }"
-        // vertical mirror
-        "QSlider::groove:vertical { border: none; width: 2px; "
-        "  background: %1; border-radius: 1px; }"
-        "QSlider::sub-page:vertical { background: %2; width: 2px; border-radius: 1px; }"
-        "QSlider::add-page:vertical { background: %1; width: 2px; border-radius: 1px; }"
-        "QSlider::handle:vertical { width: 15px; height: 9px; margin: 0 -7px; border-radius: 3px; "
-        "  background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %1, stop:0.4 %3, stop:0.6 %3, stop:1 %1); "
-        "  border: 1px solid rgba(120,113,120,0.25); }"
-        "QSlider::handle:vertical:hover { "
-        "  background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %3, stop:0.5 %4, stop:1 %3); "
-        "  border: 1px solid rgba(120,113,120,0.45); }"
-    ).arg(toHex(Palette::OBOLUS)).arg(fill).arg(toHex(Palette::CINIS)).arg(toHex(Palette::ASPHODEL));
+    const QString fill = ensureContrast(blend(accent, Palette::CINIS, 0.35), Palette::SERAPH, 3.0);
+    const QString focus = ensureContrast(accent.lighter(145), Palette::SERAPH, 4.5);
+    const QString css = QStringLiteral(
+        "QSlider::groove:horizontal, QSlider::add-page:horizontal {height:3px; background:%1; border-radius:1px;}"
+        "QSlider::sub-page:horizontal {height:3px; background:%2; border-radius:1px;}"
+        "QSlider::groove:vertical, QSlider::sub-page:vertical {width:3px; background:%1; border-radius:1px;}"
+        "QSlider::add-page:vertical {width:3px; background:%2; border-radius:1px;}"
+        "QSlider::handle:horizontal {width:7px; height:12px; margin:-5px 0;}"
+        "QSlider::handle:vertical {width:12px; height:7px; margin:0 -5px;}"
+        "QSlider::handle {background:%3; border:1px solid %4; border-radius:3px;}"
+        "QSlider::handle:hover {background:%5;}"
+        "QSlider::handle:pressed {background:%6;}"
+        "QSlider::handle:focus {border-color:%7;}"
+        "QSlider::handle:disabled {background:%8; border-color:%4;}"
+        "QSlider::sub-page:horizontal:disabled, QSlider::add-page:vertical:disabled {background:%1;}")
+        .arg(SliderInk::rail, fill, SliderInk::grip, SliderInk::edge,
+             SliderInk::hover, SliderInk::pressed, focus, toHex(Palette::CINIS));
 
     QMutexLocker lock(&cacheMu);
     cache.insert(key, css);
@@ -1102,7 +1080,6 @@ QString mundaneCss() {
     QString mossDim   = toHex(Expansion::FILUM());
     QString moss      = toHex(Expansion::MUSCA());
     QString mossLight = toHex(Palette::LETHE);
-    QString nervus    = toHex(Expansion::NERVUS());
     QString dim       = toHex(Theme::DIM);
     QString text      = toHex(Theme::TEXT);
     int dr = Theme::DIM.red(), dg = Theme::DIM.green(), db = Theme::DIM.blue();
@@ -1129,42 +1106,29 @@ QString mundaneCss() {
         // Tooltip
         "QToolTip { background-color: %1; color: %5; "
         "border: 1px solid rgba(45,74,45,0.4); padding: 8px 14px; "
-        "font-family: %9; font-size: 12px; letter-spacing: 1px; }"
-        // Slider -- groove = ebony, handle = organic moss, sub-page = accent moss
-        "QSlider::groove:horizontal { border: none; height: 3px; background: %6; "
-        "border-radius: 1px; margin: 2px 0; }"
-        "QSlider::handle:horizontal { "
-        "background: qlineargradient(x1:0,y1:0,x2:0,y2:1, "
-        "  stop:0 %3, stop:1 %2); "
-        "border: 1px solid rgba(45,74,45,0.4); "
-        "width: 12px; height: 12px; margin: -5px 0; border-radius: 6px; }"
-        "QSlider::handle:horizontal:hover { "
-        "background: %4; border: 1px solid rgba(45,74,45,0.6); }"
-        "QSlider::handle:horizontal:pressed { "
-        "background: %4; border: 1px solid rgba(45,115,63,0.8); }"
-        "QSlider::sub-page:horizontal { background: %3; border-radius: 1px; }"
+        "font-family: %7; font-size: 12px; letter-spacing: 1px; }"
         // Line edit -- organic underline (Living) + monospace precision (Tech)
-        "QLineEdit { background: transparent; color: %7; "
+        "QLineEdit { background: transparent; color: %6; "
         "border: 1px solid transparent; "
         "border-bottom: 1px solid %3; "
         "border-left: 2px solid transparent; "
-        "padding: 8px 4px 8px 8px; font-family: %9; font-size: 14px; letter-spacing: 1px; "
-        "selection-background-color: %3; selection-color: %7; }"
+        "padding: 8px 4px 8px 8px; font-family: %7; font-size: 14px; letter-spacing: 1px; "
+        "selection-background-color: %3; selection-color: %6; }"
         "QLineEdit:hover { border-bottom: 1px solid %3; border-left: 2px solid %3; }"
         "QLineEdit:focus { background: %1; "
         "border: 1px solid %3; border-left: 2px solid %3; border-radius: 3px; }"
-        "QLineEdit::placeholder { color: rgba(%10,%11,%12,0.35); "
+        "QLineEdit::placeholder { color: rgba(%8,%9,%10,0.35); "
         "font-family: 'Inter','Segoe UI Light',sans-serif; font-weight: 300; font-style: normal; }"
         // Combobox -- wood grain header like dropdown
         "QComboBox { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, "
         "stop:0 rgba(28,16,13,0.4), stop:0.5 rgba(28,16,13,0.5), stop:1 rgba(28,16,13,0.4)); "
-        "color: %7; border: 1px solid %2; border-left: 2px solid %3; "
+        "color: %6; border: 1px solid %2; border-left: 2px solid %3; "
         "border-radius: 3px; padding: 8px 12px; "
-        "font-family: %9; font-size: 13px; letter-spacing: 1px; }"
+        "font-family: %7; font-size: 13px; letter-spacing: 1px; }"
         "QComboBox:hover { border: 1px solid %3; }"
         "QComboBox:focus { border: 1px solid %6; border-left: 2px solid %3; }"
         "QComboBox::drop-down { border: none; width: 20px; }"
-        "QComboBox QAbstractItemView { background: %1; color: %7; "
+        "QComboBox QAbstractItemView { background: %1; color: %6; "
         "border: 1px solid %2; "
         "selection-background-color: rgba(28,16,13,0.8); "
         "selection-color: %6; outline: none; }"

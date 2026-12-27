@@ -1,6 +1,6 @@
 #pragma once
 /*
- * numinosum_engine.h -- 16 chaotic systems + RK4 integrator + color helpers.
+ * NUMINOSUM • discrete equation laboratory, continuous systems and colour.
  *
  * Ports numinosum.py's attractor_deriv / integrate_rk4 / cosmo_3d_map /
  * compute_colors_{velocity,time,coord} verbatim. Trajectory output is
@@ -11,6 +11,7 @@
  */
 
 #include <cstddef>
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -55,6 +56,35 @@ struct Trajectory {
 };
 
 using CancelFn = std::function<bool()>;
+
+// Each row reads its successor on the ring. Bits 0,1,2 negate terms;
+// bit 3 changes the product oscillator from sine to cosine.
+using State = std::array<double,8>;
+enum Model { Ring, Formula, Flow, Magnet, Quaternion, Bicomplex, Bulb };
+struct Program;
+std::shared_ptr<const Program> compile(const std::string& source,int& dimensions,std::string& error);
+struct Equation {
+    std::array<int,4> row{0,10,0,0};
+    State seed{.1,.1,.1,.17};
+    int dimensions = 3;
+    double spin = 0, anchor = 0, projection = 0;
+    int model=Ring, delay=1, depth=64, branch=0, transform=0, randomSeed=17;
+    double dt=.005, fourth=.17, turn=0, fold=0;
+    std::array<double,5> angles{};
+    std::array<State,4> poles{{{1.,0.,0.,1.},{-.5,.866,.3,-1.},{-.5,-.866,-.3,1.},{0.,0.,.9,.5}}};
+    std::string word="A",source;
+    std::shared_ptr<const Program> program;
+    bool operator==(const Equation &b) const {
+        return model==b.model && delay==b.delay && depth==b.depth && branch==b.branch && transform==b.transform && randomSeed==b.randomSeed && dt==b.dt && fourth==b.fourth && turn==b.turn && fold==b.fold && angles==b.angles && poles==b.poles && word==b.word && source==b.source && program==b.program && row==b.row && seed==b.seed && dimensions==b.dimensions &&
+            spin==b.spin && anchor==b.anchor && projection==b.projection;
+    }
+};
+State ringStep(const Equation&,const State&,double,double,double,double,int step);
+Trajectory explore(const Equation&,int,int,double,double,double,double,const CancelFn&);
+State advance(const Equation&, const State&, double alpha, double mu,
+              double epsilon, double viscosity);
+Trajectory iterateLab(const Equation&, int samples, int warmup, double alpha,
+                      double mu, double epsilon, double viscosity, const CancelFn& cancel = {});
 
 /* Cosmopoiesis 3D discrete map (preset index 0). */
 Trajectory iterateCosmo3D(int nIter, int nWarmup,

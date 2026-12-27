@@ -211,6 +211,7 @@ add_library(armistice_core STATIC
     src/armistice_anim.cpp
     src/armistice_motion.cpp
     src/armistice_native.cpp
+    src/armistice_filament.cpp
     src/armistice_launcher.cpp
     src/armistice_toast.cpp
     src/armistice_widgets.cpp

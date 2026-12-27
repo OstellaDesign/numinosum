@@ -22,6 +22,7 @@
 #include <QFontMetrics>
 #include <QFrame>
 #include <QPointer>
+#include <algorithm>
 #include <cmath>
 
 // Identity-derived button colors -- computed in constructor from C1/C2
@@ -54,18 +55,11 @@ ArmisticeLauncher::ArmisticeLauncher(
         qEnvironmentVariableIsSet("ARMISTICE_AUTO_CHAT_SCRIPT")) {
         QTimer::singleShot(350, this, [this]() { launchAction(); });
     }
+
 #endif
-    // Identity colors: INTERPRES = FULMEN / VISCERA
-    // Resolve identity colors from GRADUS
-    const auto& gradus = Armistice::gradusAlchymiae();
-    if (gradus.contains(m_identityLat)) {
-        auto pair = gradus.value(m_identityLat);
-        m_c1 = pair.first;
-        m_c2 = pair.second;
-    } else {
-        m_c1 = Armistice::Palette::FULMEN;
-        m_c2 = Armistice::Palette::VISCERA;
-    }
+    const auto colors = Armistice::studioColors(title.section("//", -1).trimmed(), m_identityLat);
+    m_c1 = colors.first;
+    m_c2 = colors.second;
 
     // Derive button colors from identity: blend STYGIAN toward C1/C2
     // This tints the buttons toward the bloom's color palette
@@ -77,18 +71,6 @@ ArmisticeLauncher::ArmisticeLauncher(
     m_orgHover   = Armistice::blend(stygian, m_c2, 0.12);  // C2-tinted hover border
     m_quitHover  = Armistice::blend(stygian, rubedo, 0.15);
     m_quitPressed = Armistice::blend(stygian, rubedo, 0.25);
-
-    // Seed bloom parameters from identity string
-    int asciiSum = 0;
-    for (const QChar& ch : m_identityLat)
-        asciiSum += ch.unicode();
-
-    int kComplex = m_identityLat.length() + (asciiSum % 13);
-    m_kPetals = (asciiSum % 7) + 3;
-    m_localAlpha = F_FERRITE * (1.0 + (asciiSum % 11) / 100.0);
-    m_localMu = H_DECAY * (kComplex / 10.0);
-    m_localEps = DELTA_ENT * m_kPetals;
-    m_localHum = OMEGA_HUM * (1.0 + (asciiSum % 5) / 50.0);
 
 
     // Window setup
@@ -115,7 +97,7 @@ ArmisticeLauncher::ArmisticeLauncher(
     // One parent-owned timer per stage; hidden launchers do no decorative work.
     m_bloomTimer = new QTimer(this);
     m_bloomTimer->setObjectName(QStringLiteral("launcherBloomTimer"));
-    m_bloomTimer->setInterval(35);  // 28.6 FPS
+    m_bloomTimer->setInterval(Armistice::Filament::FrameMs);
     connect(m_bloomTimer, &QTimer::timeout, this, &ArmisticeLauncher::tickBloom);
     m_fadeTimer = new QTimer(this);
     m_fadeTimer->setObjectName(QStringLiteral("launcherFadeTimer"));
@@ -213,7 +195,7 @@ void ArmisticeLauncher::buildUi(const QString& title, const QString& subtitle,
     auto* status = new QLabel(
         QString("SYSTEM STATUS: <span style='color:%1;'>ONLINE</span><br>"
                 "DAEMON: <span style='color:%2;'>IDLE</span>")
-            .arg(toHex(Palette::VENENUM), toHex(m_c2)),
+            .arg(toHex(Palette::VENENUM), ensureContrast(m_c2, Theme::BG_VOID, 4.5)),
         this);
     status->setAlignment(Qt::AlignCenter);
     status->setTextFormat(Qt::RichText);
@@ -280,19 +262,43 @@ void ArmisticeLauncher::buildUi(const QString& title, const QString& subtitle,
     layout->addWidget(foot);
 }
 
-QString ArmisticeLauncher::gradientHtml(const QString& text) const {
-    // Matches Python: font-size: 20px, font-weight: bold, letter-spacing: 2px
+QString ArmisticeLauncher::gradientHtml(const QString& text) {
+    using namespace Armistice;
+    QVector<QColor> inks;
+    inks.reserve(text.size());
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        if (text[i].isSpace()) continue;
+        const double fraction = text.size() > 1 ? double(i) / (text.size() - 1) : 0.0;
+        inks.append(blend(m_c1, m_c2, fraction));
+    }
+    const auto readable = [&inks](int key, double lift = 0.0) {
+        return std::all_of(inks.cbegin(), inks.cend(), [key, lift](const QColor& ink) {
+            const auto tint = blend(ink, Palette::ARGENT, lift);
+            const auto displayed = blend(Theme::BG_VOID, tint, key / 256.0);
+            return contrastRatio(displayed, Theme::BG_VOID) >= 4.5;
+        });
+    };
+    // Lift the entire text gradient evenly so dark ends stay readable without
+    // introducing a hard color break between letters or changing the bloom.
+    if (!readable(256)) {
+        int liftStep = 1;
+        while (liftStep < 20 && !readable(166, liftStep / 20.0)) ++liftStep;
+        for (QColor& ink : inks) ink = blend(ink, Palette::ARGENT, liftStep / 20.0);
+    }
+    // Keep as much of the original pulse as the title can support.
+    for (m_minTitleAlphaKey = 166; m_minTitleAlphaKey < 256; ++m_minTitleAlphaKey) {
+        if (readable(m_minTitleAlphaKey)) break;
+    }
+
     QString html;
-    const auto len = text.length();
-    for (qsizetype i = 0; i < len; ++i) {
-        QChar ch = text[i];
-        if (ch == ' ') { html += " "; continue; }
-        double ratio = (len > 1) ? static_cast<double>(i) / (len - 1) : 0.0;
-        int r = static_cast<int>(m_c1.red()   * (1 - ratio) + m_c2.red()   * ratio);
-        int g = static_cast<int>(m_c1.green() * (1 - ratio) + m_c2.green() * ratio);
-        int b = static_cast<int>(m_c1.blue()  * (1 - ratio) + m_c2.blue()  * ratio);
-        html += QString("<span style='color: rgb(%1,%2,%3);'>%4</span>")
-                    .arg(r).arg(g).arg(b).arg(QString(ch).toHtmlEscaped());
+    qsizetype inkIndex = 0;
+    for (QChar ch : text) {
+        if (ch.isSpace()) {
+            html += ch;
+        } else {
+            html += QString("<span style='color:%1;'>%2</span>")
+                .arg(toHex(inks[inkIndex++]), QString(ch).toHtmlEscaped());
+        }
     }
     // Title stays bold (700) in Inter (qrc-bundled via loadBundledFonts).
     return QString("<div style='font-size: 20px; font-weight: 700; letter-spacing: 2px; "
@@ -378,7 +384,7 @@ void ArmisticeLauncher::tickPulse() {
     // Only composite the title after the entrance effect on its parent
     // has finished. The rich text and its layout stay fixed.
     if (!m_titleLabel) return;
-    const int key = qBound(0, int(alpha * 256.0), 256);
+    const int key = qBound(m_minTitleAlphaKey, int(alpha * 256.0), 256);
     if (key == m_titleAlphaKey) return;
     if (!m_titleOpacity) {
         m_titleOpacity = new QGraphicsOpacityEffect(m_titleLabel);
@@ -421,63 +427,13 @@ void ArmisticeLauncher::paintEvent(QPaintEvent*) {
     if (m_animActive) {
         double cx = width() / 2.0;
         double cy = height() / 2.0;
-        double scaleFactor = 5.0;
-        const double openness = std::min(1.0, m_animFrame / 50.0);
+        if (!m_bloom)
+            m_bloom = std::make_unique<Armistice::Filament::Bloom>(Armistice::Filament::derive(bloomKey()));
+        m_bloom->paint(painter, {cx, cy}, m_animFrame);
 
-        painter.save();
-        const bool customBloom = paintCustomBloom(painter, QPointF(cx, cy), openness);
-        painter.restore();
-
-        const int numDots = customBloom ? 0 : static_cast<int>(std::pow(m_animFrame, 1.8) * 0.8);
-        painter.setFont(QFont("Consolas", 10));
-        double S_base = F_FERRITE / H_DECAY;
-
-        for (int i = 1; i < numDots; ++i) {
-            double S_index = S_base * (1.0 + DELTA_ENT * std::log10(i + 1.0));
-            double r_base = scaleFactor * std::sqrt(static_cast<double>(i)) * (S_index / S_base);
-            double theta = i * GOLDEN_ANGLE;
-            double bleed = 0.35 * std::sin(m_kPetals * theta);
-            double r_flower = r_base * (1.0 + bleed);
-
-            double base_x = r_flower * std::cos(theta);
-            double base_y = r_flower * std::sin(theta);
-
-            double c_x = std::sin(m_localAlpha * base_y)
-                       + m_localMu * std::cos(m_localAlpha * base_x)
-                       + m_localEps * std::sin(base_x * base_y);
-            double c_y = std::sin(m_localAlpha * base_x)
-                       - m_localMu * std::cos(m_localAlpha * base_y)
-                       + m_localEps * std::cos(base_x * base_y);
-
-            double raw_x = base_x + c_x * m_localAlpha;
-            double raw_y = base_y + c_y * m_localAlpha;
-            double x = cx + raw_x;
-            double y = cy + raw_y;
-
-            double dist = std::sqrt(raw_x * raw_x + raw_y * raw_y);
-            int alpha = qMax(0, qMin(255, static_cast<int>(255 - dist * 2.2)));
-            if (alpha <= 0) continue;
-
-            double mix = (std::sin(i * m_localHum) + 1.0) / 2.0;
-            int r = static_cast<int>(m_c1.red()   * mix + m_c2.red()   * (1.0 - mix));
-            int g = static_cast<int>(m_c1.green() * mix + m_c2.green() * (1.0 - mix));
-            int b = static_cast<int>(m_c1.blue()  * mix + m_c2.blue()  * (1.0 - mix));
-
-            /* Custom bloom filter -- subclasses can mask/recolor dots */
-            if (!bloomFilter(raw_x, raw_y, openness, &r, &g, &b, &alpha))
-                continue;
-            if (alpha <= 0) continue;
-
-            int charIdx = (i + static_cast<int>(m_localEps * 100)) % 7;
-            QChar ch = QChar(ANIM_CHARS[charIdx]);
-
-            painter.setPen(QColor(r, g, b, alpha));
-            painter.drawText(QPointF(x, y), QString(ch));
-        }
-
-        // Typewriter identity label -- light weight, tracked out
+        // Typewriter caption -- light weight, tracked out
         if (m_animFrame > 20) {
-            QString msg = QString(":: %1 ::").arg(m_identityLat);
+            QString msg = QString(":: %1 ::").arg(bloomKey());
             int progress = qMax(0, qMin(msg.length(), (m_animFrame - 20) / 2));
             QString visible = msg.left(progress);
 
@@ -496,16 +452,6 @@ void ArmisticeLauncher::paintEvent(QPaintEvent*) {
             painter.drawText(tx, ty, visible);
         }
     }
-}
-
-// ── Bloom Filter (virtual -- override for custom bloom shapes) ─────────
-
-bool ArmisticeLauncher::bloomFilter(double, double, double, int*, int*, int*, int*) {
-    return true;  /* default: draw all dots */
-}
-
-bool ArmisticeLauncher::paintCustomBloom(QPainter &, const QPointF &, double) {
-    return false;
 }
 
 void ArmisticeLauncher::showEvent(QShowEvent* event) {

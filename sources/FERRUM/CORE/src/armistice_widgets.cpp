@@ -294,80 +294,10 @@ QPair<ArmisticeValueBar*, ArmisticeSectionLabel*> ArmisticeCard::addProgressBar(
 // ══════════════════════════════════════════════════════════════════════════
 // SIGIL -- Sigillum Vivus aesthetic: concentric perturbed rings + star
 //
-// Concentric rings (twist + ripple + glitch perturbations of a base
-// circle) over a complement star polygon (sides+jump pattern). All
-// geometry derives from (α, μ, ε) via Hash Diviner — same coordinates
-// produce the same sigil. Ring color (C1) and star color (C2) come
-// from GRADUS_ALCHYMIAE and are guarded for WCAG-style contrast against
-// the void bg and against each other.
-//
-// Compute is identity-keyed and cached at fixed mid-resolution
-// (SIGIL_NUM_RINGS × SIGIL_ANGLE_STEPS); paint strides at small sizes
-// for breathing room — small badges show every 3rd ring, large renders
-// show every ring.
-// ══════════════════════════════════════════════════════════════════════════
+// Filament supplies both the normalized paths and contrast rules.
+// The widget owns small-size ring decimation and the utility iron livery.
 
 QMap<QString, ArmisticeSigil::SigilData> ArmisticeSigil::s_cache;
-
-namespace {
-    constexpr int SIGIL_NUM_RINGS   = 48;
-    constexpr int SIGIL_ANGLE_STEPS = 120;
-}
-
-// WCAG-style contrast ratio between two colors (1.0 = same, 21 = max).
-// (max(L1,L2)+0.05) / (min(L1,L2)+0.05); >= 3 is the UI-component floor.
-static double contrastRatio(const QColor& a, const QColor& b) {
-    double la = relativeLuminance(a);
-    double lb = relativeLuminance(b);
-    double hi = std::max(la, lb), lo = std::min(la, lb);
-    return (hi + 0.05) / (lo + 0.05);
-}
-
-// Brighten a color toward ARGENT until it clears `minRatio` against `bg`.
-// Idempotent; returns the original if it already passes.
-static QColor liftAgainstBg(const QColor& c, const QColor& bg, double minRatio = 3.0) {
-    if (contrastRatio(c, bg) >= minRatio) return c;
-    QColor lifted = c;
-    for (double t = 0.15; t <= 0.85; t += 0.15) {
-        lifted = blend(c, Palette::ARGENT, t);
-        if (contrastRatio(lifted, bg) >= minRatio) return lifted;
-    }
-    return lifted;
-}
-
-// Resolve the ring color: identity C1 (or override), lifted against
-// the void bg if it's too dim to read. Shadow identities with very dark
-// C1 get nudged toward Argent until they clear 3:1 on Stygian.
-static QColor resolveRingColor(const QString& identityLat, const QColor& override) {
-    QColor base = override;
-    if (!base.isValid()) {
-        auto [c1, _] = identityColors(identityLat);
-        base = c1.isValid() ? c1 : Palette::OPHANIM;
-    }
-    return liftAgainstBg(base, Palette::STYGIAN, 3.0);
-}
-
-// Resolve the star polygon color. Strategy:
-//   1. Start from canonical C2 (the GRADUS_ALCHYMIAE gradient partner).
-//   2. If C2 is too close to C1 in luminance (ratio < 1.6 — same hue
-//      family, no separation), fall back to RUBEDO as a universal
-//      complement.
-//   3. Lift the result against the void bg if it's still too dim.
-//
-// This keeps the good pairings (OPHANIM↔RUBEDO, ARCANUM↔FULMEN,
-// VENENUM↔FORNAX) intact while rescuing the failure cases (any
-// shadow-shadow or same-hue pairing).
-static QColor resolveStarColor(const QString& identityLat, const QColor& ringColor) {
-    auto [c1, c2] = identityColors(identityLat);
-    QColor candidate = c2.isValid() ? c2 : Palette::RUBEDO;
-
-    /* Hue/luminance separation guard: rings vs star must read distinct. */
-    if (contrastRatio(candidate, ringColor) < 1.6) {
-        candidate = Palette::RUBEDO;
-    }
-    /* Bg-contrast guard: lift toward Argent if too dim against Stygian. */
-    return liftAgainstBg(candidate, Palette::STYGIAN, 3.0);
-}
 
 ArmisticeSigil::ArmisticeSigil(const QString& identity, const QColor& color,
                                int size, QWidget* parent)
@@ -390,55 +320,7 @@ ArmisticeSigil::SigilData ArmisticeSigil::computeSigil() {
     auto cached = s_cache.constFind(m_identity);
     if (cached != s_cache.constEnd()) return cached.value();
 
-    auto coords = hashDiviner(m_identity);
-    /* Parameter wrap: clamp into a renderable range. Hash Diviner's raw
-       (α, μ, ε) span is too wide for direct use. */
-    double a = std::fmod(coords.alpha, 10.0) - 5.0;
-    double m = std::fabs(std::fmod(coords.mu, 5.0)) + 0.1;
-    double e = std::fabs(std::fmod(coords.eps, 3.0));
-
-    /* Sides + jump: clamp(int(|μ| × φ), 3, 7) for vertex count;
-       (int(|α|) % 3) + 1 for skip step. gcd=1 enforced so the star
-       polygon is non-degenerate. Same coordinates → same star, always. */
-    int sides = std::clamp(
-        int(std::fabs(coords.mu) * Sacred::PHI_GOLDEN), 3, 7);
-    int jump = (int(std::fabs(coords.alpha)) % 3) + 1;
-    while (std::gcd(sides, jump) != 1) {
-        if (++jump >= sides) { jump = 1; break; }
-    }
-
-    SigilData sigil;
-    int glitch_period = std::max(2, int(m * 10 + 2));
-
-    for (int i = 1; i <= SIGIL_NUM_RINGS; ++i) {
-        QVector<QPointF> ring;
-        ring.reserve(SIGIL_ANGLE_STEPS + 1);
-        double progress = double(i) / SIGIL_NUM_RINGS;
-        double base_r = progress;  // unit disk
-        double twist_amp = std::sin(progress * M_PI) * (e * 0.15);
-        double glitch_amp = std::exp(-progress * m) * (a * 0.1);
-
-        for (int ang = 0; ang <= SIGIL_ANGLE_STEPS; ++ang) {
-            double theta = ang * 2.0 * M_PI / SIGIL_ANGLE_STEPS;
-            double twist = std::sin(theta * sides) * twist_amp;
-            double ripple = std::cos(theta * sides * jump) * (a * 0.015) * progress;
-            double glitch = (ang % glitch_period == 0) ? glitch_amp : 0.0;
-            double final_r = std::max(0.01, base_r + twist + ripple + glitch);
-            ring.append(QPointF(std::cos(theta) * final_r,
-                                std::sin(theta) * final_r));
-        }
-        sigil.rings.append(ring);
-    }
-
-    /* Star polygon: sides+jump trace at radius 0.65, rotated by alpha. */
-    double poly_r = 0.65;
-    int step = (sides > 4) ? jump : 1;
-    for (int i = 0; i <= sides; ++i) {
-        int idx = (i == sides) ? 0 : (i * step) % sides;
-        double theta = idx * (2.0 * M_PI / sides) + (a * 0.5);
-        sigil.star.append(QPointF(std::cos(theta) * poly_r,
-                                  std::sin(theta) * poly_r));
-    }
+    auto sigil = Filament::geometry(m_identity);
 
     /* Cap the cache. ~95KB per entry × 256 cap ≈ 24MB worst-case. */
     constexpr int CACHE_CAP = 256;
@@ -461,7 +343,9 @@ void ArmisticeSigil::paintEvent(QPaintEvent*) {
        cleanly. At 160px+ every ring is drawn. Ring color is lifted
        toward Argent when the identity's C1 is too dim to clear 3:1
        against the Stygian void (shadow LATs). */
-    const QColor ringFull = resolveRingColor(m_identity, m_color);
+    const auto style = Filament::profile(m_identity);
+    const bool folded = !m_iron && (style == Filament::Profile::Diagonal || style == Filament::Profile::Arch);
+    const QColor ringFull = Filament::resolveRingColor(m_identity, m_color);
     QColor ringColor = ringFull;
     if (m_iron) {
         /* Iron livery: tool-steel grey keeping a whisper of the
@@ -471,6 +355,8 @@ void ArmisticeSigil::paintEvent(QPaintEvent*) {
         ringColor = QColor::fromHslF(h < 0.0f ? 0.0f : h, 0.10f, 0.50f);
     }
     QPen ringPen(ringColor, std::max(0.35, m_size * 0.005));
+    if (folded)
+        ringPen = QPen(Filament::signatureBrush(style, radius, false), std::max(.40, m_size*.006));
     ringPen.setCapStyle(Qt::RoundCap);
     p.setPen(ringPen);
     p.setBrush(Qt::NoBrush);
@@ -492,7 +378,7 @@ void ArmisticeSigil::paintEvent(QPaintEvent*) {
        (lifts toward Argent if too dim). Good pairings (OPHANIM↔RUBEDO,
        ARCANUM↔FULMEN, VENENUM↔FORNAX) survive unchanged. */
     if (m_data.star.size() >= 2) {
-        QColor starColor = resolveStarColor(m_identity, ringFull);
+        QColor starColor = Filament::resolveStarColor(m_identity, ringFull);
         QPen starPen(starColor, std::max(0.7, m_size * 0.011));
         if (m_iron) {
             /* The maker's mark: the star stroke carries the FULL
@@ -506,6 +392,8 @@ void ArmisticeSigil::paintEvent(QPaintEvent*) {
             grad.setColorAt(0.0, c1);
             grad.setColorAt(1.0, c2);
             starPen = QPen(QBrush(grad), std::max(1.0, m_size * 0.016));
+        } else if (folded) {
+            starPen = QPen(Filament::signatureBrush(style, radius, true), std::max(1.05, m_size*.016));
         } else {
             starColor.setAlpha(200);
             starPen.setColor(starColor);
@@ -521,8 +409,8 @@ void ArmisticeSigil::paintEvent(QPaintEvent*) {
 
     /* Layer 3: center accent dot. */
     p.setPen(Qt::NoPen);
-    p.setBrush(Theme::ACCENT);
-    double nodeSize = std::max(1.2, m_size * 0.022);
+    p.setBrush(folded ? Filament::centerColor(style) : Theme::ACCENT);
+    double nodeSize = folded ? std::max(1.55, m_size*.027) : std::max(1.2, m_size*.022);
     p.drawEllipse(QPointF(0, 0), nodeSize, nodeSize);
 }
 
@@ -1536,6 +1424,11 @@ private:
         face.setFamilies({QStringLiteral("Cinzel"), QStringLiteral("Georgia"),
                           QStringLiteral("serif")});
         face.setWeight(QFont::Bold);
+        // Keep a full Cinzel line even if only the name needs to shrink.
+        face.setPixelSize(24);
+        face.setLetterSpacing(QFont::AbsoluteSpacing, 3);
+        // QLabel rounds fractional line heights up when calculating its size hint.
+        setMinimumHeight(static_cast<int>(std::ceil(QFontMetricsF(face).height())));
         // Keep the approved 24px / 3px treatment whenever it fits. Tighten
         // long names before reducing their size; wrapping remains a fallback.
         for (int size = 24; size >= 16; --size) {
@@ -1597,11 +1490,18 @@ ArmisticeIdentityHeader::ArmisticeIdentityHeader(const QString& appName,
     : QWidget(parent)
 {
     setObjectName("identityHeader");
-    const auto colors = identityColors(identityLat);
+    const bool standalone = appName == "ASTERION" || appName == "ARIADNE";
+    const auto colors = studioColors(appName, identityLat);
     const bool contrast = prefersHighContrast();
     const QColor c1 = contrast ? palette().color(QPalette::WindowText) : colors.first;
-    setToolTip(identityLat.toUpper());
-    setAccessibleName(QStringLiteral("%1 / %2").arg(appName, identityLat.toUpper()));
+    // Allow for the lighter dark surfaces and glows behind native headers.
+    QColor titleInk = c1;
+    if (!contrast && contrastRatio(titleInk, Palette::EIGENGRAU) < 4.5) {
+        titleInk = contrastRatio(colors.second, Palette::EIGENGRAU) >= 4.5
+            ? colors.second : Palette::ARGENT;
+    }
+    if (!standalone) setToolTip(identityLat.toUpper());
+    setAccessibleName(standalone ? appName : QStringLiteral("%1 / %2").arg(appName, identityLat.toUpper()));
     setMinimumWidth(0);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     setStyleSheet(QStringLiteral("background: transparent; border: none;"));
@@ -1610,7 +1510,7 @@ ArmisticeIdentityHeader::ArmisticeIdentityHeader(const QString& appName,
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
 
-    auto* sigil = new ArmisticeSigil(identityLat, c1, 56, this);
+    auto* sigil = new ArmisticeSigil(Filament::signature(appName, identityLat), c1, 56, this);
     sigil->setObjectName(QStringLiteral("identitySigil"));
     lay->addWidget(sigil, 0, Qt::AlignHCenter);
     lay->addSpacing(6);
@@ -1624,27 +1524,32 @@ ArmisticeIdentityHeader::ArmisticeIdentityHeader(const QString& appName,
     brand->setStyleSheet(QString(
         "color: %1; font-family: 'Cinzel', Georgia, serif; font-weight: 700; "
         "border: none; background: transparent;")
-        .arg(toHex(c1)));
+        .arg(toHex(titleInk)));
     lay->addWidget(brand);
-    lay->addSpacing(3);
+    if (!standalone) {
+        lay->addSpacing(3);
 
-    const QString common = identityCommonName(identityLat);
-    const QString subText = common == identityLat.toUpper()
-        ? common : QString("%1 / %2").arg(identityLat.toUpper(), common);
-    auto* sub = new QLabel(subText, this);
-    sub->setObjectName(QStringLiteral("identitySubtitle"));
-    sub->setTextFormat(Qt::PlainText);
-    sub->setAlignment(Qt::AlignCenter);
-    sub->setWordWrap(true);
-    sub->setMinimumWidth(0);
-    sub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    sub->setStyleSheet(QString(
-        "color: %1; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 10px; "
-        "letter-spacing: 1px; border: none; background: transparent;")
-        .arg(toHex(contrast ? c1 : QColor("#96909B"))));
-    lay->addWidget(sub);
+        const QString common = identityCommonName(identityLat);
+        const QString subText = common == identityLat.toUpper()
+            ? common : QString("%1 / %2").arg(identityLat.toUpper(), common);
+        auto* sub = new QLabel(subText, this);
+        sub->setObjectName(QStringLiteral("identitySubtitle"));
+        sub->setTextFormat(Qt::PlainText);
+        sub->setAlignment(Qt::AlignCenter);
+        sub->setWordWrap(true);
+        sub->setMinimumWidth(0);
+        sub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        sub->setStyleSheet(QString(
+            "color: %1; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 10px; "
+            "letter-spacing: 1px; border: none; background: transparent;")
+            .arg(toHex(contrast ? c1 : QColor("#96909B"))));
+        lay->addWidget(sub);
+    }
     lay->addSpacing(8);
-    lay->addWidget(new IdentityDiamondDivider(colors.second, this));
+    const QColor rail("#07060a");
+    const bool dim = relativeLuminance(colors.second) + .05 < 3. * (relativeLuminance(rail) + .05);
+    const QColor diamond = dim ? QColor(ensureContrast(c1, rail, 3.0)) : colors.second;
+    lay->addWidget(new IdentityDiamondDivider(diamond, this));
 }
 
 // ══════════════════════════════════════════════════════════════════════════

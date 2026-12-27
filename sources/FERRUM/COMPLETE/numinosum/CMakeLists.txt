@@ -16,17 +16,18 @@ else()
     armistice_select_qt(FALSE)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 armistice_capture_qt_prefix()
 include(CTest)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../CORE ${CMAKE_BINARY_DIR}/armistice_core)
 
 set(NUMINOSUM_SOURCES
-    src/main.cpp
-    src/architectus_studio.cpp
+    src/main.cpp tests/studio_exercise.cpp
+    "${ARMISTICE_C_ROOT}/src/core/armistice_io.c"
+    src/architectus_studio.cpp src/studio_controls.cpp src/workspace.cpp src/studio_tools.cpp src/observatory.cpp src/cinema.cpp src/opificium.cpp
     src/numinosum_canvas.cpp
-    src/numinosum_engine.cpp
+    src/numinosum_engine.cpp src/sculpture.cpp src/equation.cpp src/genesis.cpp
     src/numinosum_worker.cpp
 )
 
@@ -42,8 +43,9 @@ target_include_directories(numinosum PRIVATE
 if(NUMINOSUM_STATIC)
     target_compile_definitions(numinosum PRIVATE QT_STATICPLUGIN)
     target_link_libraries(numinosum PRIVATE
-        armistice_core
-        dwmapi
+        armistice_core armistice_engine
+        Qt6::OpenGL Qt6::OpenGLWidgets
+        opengl32 glu32 dwmapi
     )
     set_property(TARGET numinosum PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
     set_property(TARGET armistice_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
@@ -69,20 +71,21 @@ if(NUMINOSUM_STATIC)
     )
 else()
     target_link_libraries(numinosum PRIVATE
-        armistice_core
-        dwmapi
+        armistice_core armistice_engine
+        Qt6::OpenGL Qt6::OpenGLWidgets
+        opengl32 glu32 dwmapi
     )
 endif()
 
-target_compile_definitions(numinosum PRIVATE NOMINMAX)
+target_compile_definitions(numinosum PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(numinosum PRIVATE
-    /Zc:__cplusplus /permissive- /W3 /utf-8 /O2 /fp:fast
+    /Zc:__cplusplus /permissive- /W3 /utf-8 /O2 /fp:precise
 )
 
 if(BUILD_TESTING)
     add_executable(numinosum_worker_tests
         tests/numinosum_worker_test.cpp
-        src/numinosum_engine.cpp
+        src/numinosum_engine.cpp src/sculpture.cpp src/equation.cpp src/genesis.cpp
         src/numinosum_worker.cpp)
     target_include_directories(numinosum_worker_tests PRIVATE src)
     target_link_libraries(numinosum_worker_tests PRIVATE Qt6::Core)

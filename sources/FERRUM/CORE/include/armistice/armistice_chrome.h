@@ -297,6 +297,7 @@ public:
     // grouping and density for the workflow; retain the app's identity palette,
     // typography and meaningful custom visuals. Readers, canvases and utilities
     // can use different navigation and control arrangements.
+    void setGlow(const QColor& accent, const QColor& second, double strength = .12);
     explicit ArmisticeSidebar(const QString& identityLat = "INTERPRES",
                                int width = 320, QWidget* parent = nullptr);
     void updateAccent(const QColor& accent);
@@ -305,6 +306,8 @@ public:
 private:
     QVBoxLayout* m_layout = nullptr;
     QColor m_accent;
+    QColor m_glowSecond;
+    double m_glowStrength = 0.;
 };
 
 // ── Responsive panel collapser ─────────────────────────────────────
@@ -403,5 +406,9 @@ enum class WindowPreset {
 
 QSize suggestedWindowSize(WindowPreset preset);
 void  applyWindowPreset(QMainWindow* window, WindowPreset preset);
+// The window's preset rectangle centred in a screen's work area; 900x650 when it has no preset.
+QRect windowPresetRect(const QMainWindow* window, const QScreen* screen);
+// True for the presets (Hub, Canvas) whose windows open maximized on first launch.
+bool windowOpensMaximized(const QMainWindow* window);
 
 #endif
