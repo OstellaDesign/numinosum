@@ -109,7 +109,7 @@ ArchitectusStudio::ArchitectusStudio(QWidget* parent):QMainWindow(parent) {
     });
     setPage(0);
     setSystem(0);
-    material(1);
+    material(canvas->finish.material);
     ArmisticeGeometry::restore(this);
     if(qEnvironmentVariableIsSet("ARMISTICE_CINEMATIC")) {
         resize(1920,1080);

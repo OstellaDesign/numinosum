@@ -8,7 +8,7 @@ The top bar keeps the system, Grand Codex, Draw, Open, Compare and Export PNG av
 
 ## A first flight
 
-1. Start with FERRITE LATTICE in **Sculptura**. Pick JADE, drag to orbit, then try Half and Whole. Compare freezes the left side. Drag the seam to inspect changes.
+1. NUMINOSUM opens on FERRITE LATTICE in **AETHER**, a particle view of the orbit. Choose **Aizawa** from the system menu to explore the form in the showcase. In **Sculptura**, pick JADE to give it a surface, then try Half and Whole. Compare freezes the left side. Drag the seam to inspect changes.
 2. In **Genesis**, pick DENDRITES and press Grow. Drag Growth % back to see where it began. Try PLASMA in Sculptura to see individual branch samples.
 3. In **Speculum**, click a point in a projection or Shift-click the sculpture. Press Descend to travel there. **R** returns you to orbit.
 4. In **Cinema**, append a Fly-through using that sample as the target. Scrub Time or click Preview. Try Draft at 24 FPS first. Choose MP4 + frames to render into a fresh folder.

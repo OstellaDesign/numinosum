@@ -47,6 +47,8 @@ int ArchitectusStudio::exercise(const QString& folder) {
     settle();
     if(!canvas->ready()) return 4;
     check(catalog.size()>=2,QString("%1 catalog entries").arg(catalog.size()));
+    check(canvas->finish.material==0 && finishes[0]->isChecked() && size->row->isVisible(),
+          "AETHER is the opening finish with particle controls");
     if(qEnvironmentVariableIsSet("NUMINOSUM_GALLERY")){
         // Named entities under every rule type, material and growth law, as recipe PNGs.
         // NUMINOSUM_GALLERY holds the entity names, separated by semicolons.
@@ -319,14 +321,37 @@ int ArchitectusStudio::exercise(const QString& folder) {
     check(current.a==orig["a"].toDouble() && canvas->finish.material==8 && shots.size()==2 && canvas->camera().yaw==42,"PNG recovers scene, view and timeline");
     save("OPIFICIUM",true);
     if(qEnvironmentVariableIsSet("NUMINOSUM_REEL")){
-        setSystem(0);canvas->resetCamera();canvas->finish.aperture=0;
-        samples=420000;schedule();settle();
-        material(1);canvas->look(-40,-19);shots={};
+        systems->setCurrentIndex(6);
+        samples=420000;
+        canvas->finish.aperture=0;
+        canvas->resetCamera();
+        canvas->look(-40,-19);
+        material(0);
+        schedule();
+        settle();
+        if(!points || current.name!="Aizawa"){
+            check(false,"Aizawa showcase");
+            return 5;
+        }
+        tabs[0]->click();
+        save("SHOWCASE_SCULPTURA",true);
+
+        tabs[4]->click();
+        selectSample(int(points->size()/6));
+        save("SHOWCASE_SPECULUM",true);
+
+        tabs[3]->click();
+        material(6);
+        growthBox->setCurrentIndex(8);
+        save("SHOWCASE_GENESIS",true);
+        growthBox->setCurrentIndex(0);
+        material(0);
+        shots={};
         tabs[6]->click();composeOrbit(false);
         movieSize->setCurrentIndex(0);shotFrames=144;frameRate=24;shutter=2;syncTools();
-        save("FILM",true);
-        auto gold=canvas->photograph({7680,4320});embed(gold);
-        check(!gold.isNull() && gold.save(output.filePath("NUMINOSUM_FERRITE_LATTICE.png")),"8K gold print with nine orbit keys");
+        save("SHOWCASE_CINEMA",true);
+        auto print=canvas->photograph({7680,4320});embed(print);
+        check(!print.isNull() && print.save(output.filePath("NUMINOSUM_AIZAWA_AETHER.png")),"8K Aizawa print with nine orbit keys");
         auto reel=output.filePath("NUMINOSUM_ORBIT_"+QDateTime::currentDateTime().toString("hhmmsszzz"));
         movie(reel,true);
         check(QFileInfo(reel+"/NUMINOSUM.mp4").size()>20000,"Six second HD orbit "+reel);

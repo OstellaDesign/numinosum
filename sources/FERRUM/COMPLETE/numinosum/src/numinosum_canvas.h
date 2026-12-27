@@ -18,7 +18,7 @@ public:
     ~NuminosumCanvas() override;
     enum Motion { Orbit, Fly, Descent, Witness };
     struct Finish {
-        int material=1;
+        int material=0;
         float grain=2.6f, cut=-1.8f, threshold=.44f, exposure=1.25f, light=125;
         float rough=.34f, fill=.65f, scatter=.6f, bloom=.12f, focus=3.4f, aperture=0;
         float cutX=-1.01f,cutY=-1.01f,cutZ=-1.01f;
