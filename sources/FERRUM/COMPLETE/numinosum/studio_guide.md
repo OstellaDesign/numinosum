@@ -18,6 +18,8 @@ The top bar keeps the system, Grand Codex, Draw, Open, Compare and Export PNG av
 
 **AETHER** and **PLASMA** use additive point sprites. Velocity, time and position color the orbit. **AURUM**, **VITRUM**, **CINIS** and **OSSA** shade the sampled density surface. **JADE**, **CERA** and **MARMOR** add GGX highlights, simulated subsurface scattering and procedural veining. **NEBULA** and **FUMUS** integrate luminous and smoke-like volumes. The lighting and glass are artistic approximations.
 
+At high particle workloads, the live viewport draws a subset of the samples. Picking, measurements, prints, films and geometry exports use the full scene.
+
 Density sets the surface threshold. Breathe changes only the displayed contour or particle light. Use the palette swatches to select endpoints. The front cut follows the camera. The three World cuts stay fixed to the fitted cube. Surface blur uses reconstructed depth. Each pinned cloud fits its own cube and shares the current camera. Export PNG prints the active scene without the comparison, map, labels or marker.
 
 ## 2 · Equatio

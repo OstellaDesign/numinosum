@@ -17,13 +17,14 @@ layout(location=1) in vec3 tint;
 uniform vec3 center, eye, rightDir, upDir, front;
 uniform float radius, cut, grain, aspect, lens;
 uniform float seconds,life,gravity,wind,friction,turbulence,pull,trail,streams,count;
+uniform float sampleStep;
 uniform int emission,palette;
 uniform vec3 low,high,cuts;
 out vec3 color;
 out float fade;
 void main() {
     vec3 x=(p-center)/radius;
-    float id=float(gl_VertexID);
+    float id=float(gl_VertexID)*sampleStep;
     float h=fract(sin(mod(id,65521.)*3.71)*17831.4);
     float a=fract(id/count*streams);
     float t=fract(seconds/life-h-trail);

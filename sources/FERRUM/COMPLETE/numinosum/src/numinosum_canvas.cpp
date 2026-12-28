@@ -29,6 +29,11 @@ NuminosumCanvas::NuminosumCanvas(QWidget* parent):QOpenGLWidget(parent) {
         if(frozen)return;
         if(finish.animate && finish.emission){finish.seconds+=dt;update();}
         if(!isVisible() || !live.field) return;
+        if(dragNeedsFrame){
+            dragNeedsFrame=false;
+            if(navigator->isVisible()) navigator->update();
+            update();
+        }
         if(breathing) {
             phase=std::fmod(phase+dt*.76f,6.2831853f);
             update();
@@ -132,6 +137,7 @@ void NuminosumCanvas::render(Cloud& c,int left,int w) {
     const float scale=tile?std::clamp(H/960.f,.5f,4.5f):float(devicePixelRatioF());
     const auto &s=c.style;
     const bool particles=s.material==0 || s.material==4;
+    float sampleGain=1.f;
     const V f=forward(), r=right(), up=V::crossProduct(r,f);
     auto common=[&](QOpenGLShaderProgram& p){
         p.setUniformValue("front",f);
@@ -168,8 +174,20 @@ void NuminosumCanvas::render(Cloud& c,int left,int w) {
         const auto &o=c.field->center;
         dots->setUniformValue("center",V(float(o[0]),float(o[1]),float(o[2])));
         dots->setUniformValue("radius",float(c.field->radius));
-        dots->setUniformValue("grain",s.grain*scale);
-        dots->setUniformValue("count",float(c.points->size()/3));
+        const float grain=s.grain*scale;
+        const int count=int(c.points->size()/3);
+        const int trails=s.emission?s.trails:1;
+        // The whole scene remains in the buffers for picking, plots and print.
+        // Bound live sprite work across trails and both panes of Compare.
+        const float viewportBudget=comparing()?375000.f:750000.f;
+        const float grainWeight=std::clamp(grain/3.25f,1.f,3.f);
+        const int stride=tile?1:std::clamp(int(std::ceil(count*trails*grainWeight/viewportBudget)),1,128);
+        const int drawn=(count+stride-1)/stride;
+        const int strideBytes=int(3*sizeof(float))*stride;
+        sampleGain=float(count)/drawn;
+        dots->setUniformValue("grain",grain);
+        dots->setUniformValue("count",float(count));
+        dots->setUniformValue("sampleStep",float(stride));
         dots->setUniformValue("emission",s.emission);
         dots->setUniformValue("streams",float(s.streams));
         dots->setUniformValue("seconds",s.seconds);
@@ -179,11 +197,11 @@ void NuminosumCanvas::render(Cloud& c,int left,int w) {
         dots->setUniformValue("friction",s.friction);
         dots->setUniformValue("pull",s.pull);
         dots->setUniformValue("turbulence",s.turbulence);
-        c.xyz.bind(); dots->enableAttributeArray(0); dots->setAttributeBuffer(0,GL_FLOAT,0,3);
-        c.rgb.bind(); dots->enableAttributeArray(1); dots->setAttributeBuffer(1,GL_FLOAT,0,3);
-        for(int j=0;j<(s.emission?s.trails:1);++j){
+        c.xyz.bind(); dots->enableAttributeArray(0); dots->setAttributeBuffer(0,GL_FLOAT,0,3,strideBytes);
+        c.rgb.bind(); dots->enableAttributeArray(1); dots->setAttributeBuffer(1,GL_FLOAT,0,3,strideBytes);
+        for(int j=0;j<trails;++j){
             dots->setUniformValue("trail",.017f*j);
-            glDrawArrays(GL_POINTS,0,int(c.points->size()/3));
+            glDrawArrays(GL_POINTS,0,drawn);
         }
         dots->disableAttributeArray(0);
         dots->disableAttributeArray(1);
@@ -210,7 +228,7 @@ void NuminosumCanvas::render(Cloud& c,int left,int w) {
     screen->setUniformValue("threshold",s.threshold);
     // The cloud is sized by the shorter side, so its exposure is too.
     const float side=float(std::min(W,H));
-    screen->setUniformValue("gain",std::clamp(side*side/(scale*scale)/float(c.points->size()),.10f,2.4f));
+    screen->setUniformValue("gain",sampleGain*std::clamp(side*side/(scale*scale)/float(c.points->size()),.10f,2.4f));
     glDrawArrays(GL_TRIANGLES,0,3);
     screen->release();
     glBindFramebuffer(GL_FRAMEBUFFER,tile?tile:defaultFramebufferObject());
@@ -291,9 +309,13 @@ void NuminosumCanvas::setAutoRotate(bool on) {
     running=on;
     emit autoRotateChanged(on);
 }
-void NuminosumCanvas::look(float a,float b) {
+void NuminosumCanvas::setAngles(float a,float b) {
     yaw=a;
     pitch=std::clamp(b,-89.8f,89.8f);
+}
+
+void NuminosumCanvas::look(float a,float b) {
+    setAngles(a,b);
     if(navigator->isVisible()) navigator->update();
     update();
 }
@@ -387,17 +409,22 @@ void NuminosumCanvas::mouseDoubleClickEvent(QMouseEvent *e) {
 void NuminosumCanvas::mouseMoveEvent(QMouseEvent *e) {
     QPoint d=e->pos()-last;
     last=e->pos();
+    if(!draggingSeam && !(e->buttons() & (Qt::LeftButton | Qt::RightButton))){
+        setCursor(comparing() && std::abs(last.x()-seam*width())<12?Qt::SplitHCursor:Qt::ArrowCursor);
+        return;
+    }
+    if(d.isNull()) return;
     if(draggingSeam) seam=std::clamp(float(last.x())/width(),.02f,.98f);
     else if(e->buttons() & Qt::LeftButton) {
         float k=mode==Orbit?-.32f:.22f;
-        look(yaw+k*d.x(),pitch-k*d.y());
+        setAngles(yaw+k*d.x(),pitch-k*d.y());
     } else if(e->buttons() & Qt::RightButton) {
         V dir=right()*float(-d.x())+V::crossProduct(right(),forward())*float(d.y());
         if(mode==Orbit) target+=dir*distance*2*lensValue()/height();
         else {if(mode!=Fly) setMotion(Fly); eye+=dir*.0018f;}
-    } else setCursor(comparing() && std::abs(last.x()-seam*width())<12?Qt::SplitHCursor:Qt::ArrowCursor);
-    if(navigator->isVisible()) navigator->update();
-    update();
+    }
+    // Keep every camera delta while issuing at most one drag redraw per tick.
+    dragNeedsFrame=true;
 }
 void NuminosumCanvas::wheelEvent(QWheelEvent *e) {
     float clicks=e->angleDelta().y()/120.f;

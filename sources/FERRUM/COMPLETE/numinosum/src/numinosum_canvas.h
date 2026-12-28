@@ -93,6 +93,7 @@ private:
     void cleanup();
     void tick(float);
     void dive(QPointF,bool pick=false);
+    void setAngles(float yaw,float pitch);
     QVector3D forward() const;
     QVector3D right() const;
     QVector3D sample(int i) const;
@@ -114,6 +115,7 @@ private:
     QPoint last;
     int mode=Orbit;
     bool running=true, draggingSeam=false, breathing=false;
+    bool dragNeedsFrame=false;
     float phase=0;
     float yaw=-33, pitch=-19, distance=3.4f, progress=0;
     double index=0;
